@@ -152,10 +152,14 @@ const Input = (() => {
   window.addEventListener('keyup', (e) => { const a = KEYMAP[e.code]; if (a) { kb[a] = false; e.preventDefault(); } });
   window.addEventListener('blur', () => { for (const k in kb) kb[k] = false; });
 
+  let padsAllowed = true;
   function pollPad() {
     for (const k in pad) pad[k] = false;
     padAxis.x = padAxis.y = 0;
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    if (!padsAllowed || !navigator.getGamepads) return;
+    let pads = [];
+    // Embedded frames (previews, some hosting sites) can block the Gamepad API; keyboard and touch still work.
+    try { pads = navigator.getGamepads() || []; } catch (e) { padsAllowed = false; return; }
     for (const gp of pads) {
       if (!gp) continue;
       const b = (i) => gp.buttons[i] && gp.buttons[i].pressed;
@@ -3403,10 +3407,12 @@ function frame(now) {
   if (dt > 0.25) dt = 0.25;
   acc += dt;
   let steps = 0;
-  while (acc >= STEP && steps < 5) { Input.update(); update(STEP); acc -= STEP; steps++; }
-  if (steps === 5) acc = 0;
+  requestAnimationFrame(frame); // keep the loop alive even if a frame throws
+  try {
+    while (acc >= STEP && steps < 5) { Input.update(); update(STEP); acc -= STEP; steps++; }
+    if (steps === 5) acc = 0;
+  } catch (e) { acc = 0; console.error(e); }
   try { draw(); } catch (e) { console.error(e); }
-  requestAnimationFrame(frame);
 }
 // debug/test hook (harmless in normal play)
 window.__hatch = { step: (n) => { for (let i = 0; i < n; i++) { Input.update(); update(STEP); } }, Input, respawnPlayer, G, W, setScene, startRun, loadRun, SCENES, META, Sound, modelSprite, propSprite, gateSprite, boaHeadSprite, boaSegSprite, eggSprite, drawSpr, CR, SPECIES, STAGES, ctx, Font, gainXp, startBoss, updateSize, zoneAt, RESPAWN };
