@@ -1,6 +1,6 @@
 # HATCHLING: Rise to Apex
 
-*A TheBros game.* An SNES-style pixel-art dinosaur adventure that runs in any web browser. Everything (art, music and sound effects) is generated in code, so the whole game is one file: `index.html`.
+*A TheBros game.* An SNES-style pixel-art dinosaur adventure that runs in any web browser. Everything (art, music and sound effects) is generated in code, so the whole game is one file: `hatchling.html`. The repo's home page (`index.html`) links to every app here.
 
 ## How to play
 
@@ -41,4 +41,4 @@
 
 ## Playing it online
 
-To get a shareable link, turn on GitHub Pages for this repo (**Settings → Pages → Deploy from a branch → `main` / root**). The game will then be at `https://teachertested.github.io/TheBros/`.
+To get a shareable link, turn on GitHub Pages for this repo (**Settings → Pages → Deploy from a branch → `main` / root**). The home page will be at `https://teachertested.github.io/TheBros/` and the game at `https://teachertested.github.io/TheBros/hatchling.html`.
