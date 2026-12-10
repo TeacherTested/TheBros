@@ -37,6 +37,7 @@
 - 20+ prehistoric creatures, each with a real fact in the **Dino-Dex**
 - Two multi-phase boss fights
 - Autosave: progress and the Dino-Dex are saved in the browser
+- **Erase Data** on the title screen wipes the saved dino, Dino-Dex and golden eggs so a new player can start fresh (it asks to confirm first)
 - Chiptune music with SNES-style echo
 
 ## Playing it online

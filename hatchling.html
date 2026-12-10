@@ -2996,9 +2996,10 @@ const Title = {
     else if (it === 'CONTINUE') { if (loadRun()) { setScene('play'); G.zone = null; toast(['WELCOME BACK!'], '#80f080'); } }
     else if (it === 'DINO-DEX') { UI.from = 'title'; setScene('dex'); UI.data.started = true; }
     else if (it === 'CONTROLS') { UI.from = 'title'; setScene('controls'); }
+    else if (it === 'ERASE DATA') setScene('confirmErase');
     else if (it.startsWith('SOUND')) { Sound.setMuted(!Sound.muted); UI.data.started = true; }
   },
-  items() { const a = []; if (hasSave()) a.push('CONTINUE'); a.push('NEW GAME', 'DINO-DEX', 'CONTROLS', 'SOUND: ' + (Sound.muted ? 'OFF' : 'ON')); return a; },
+  items() { const a = []; if (hasSave()) a.push('CONTINUE'); a.push('NEW GAME', 'DINO-DEX', 'CONTROLS', 'SOUND: ' + (Sound.muted ? 'OFF' : 'ON')); if (hasAnyData()) a.push('ERASE DATA'); return a; },
   draw() {
     drawTitleBG(UI.t);
     Font.draw('THE BROS PRESENT', VW / 2, 18, '#f8f8f8', { align: 'center', outline: '#101018' });
@@ -3019,6 +3020,7 @@ const Title = {
       panel(VW / 2 - 64, 104, 128, items.length * 12 + 10, '#203060');
       drawMenu(items, VW / 2, 110, 12);
     }
+    if (UI.data.msgT > 0) { UI.data.msgT -= 1 / 60; panel(VW / 2 - 70, 84, 140, 16, '#2c5030'); Font.draw(UI.data.msg, VW / 2, 89, '#a0ff90', { align: 'center', shadow: '#000' }); }
     Font.draw('V1.0', VW - 4, VH - 10, '#a0c0a0', { align: 'right' });
   },
 };
@@ -3031,6 +3033,31 @@ const ConfirmNew = {
     Font.draw('YOUR SAVED DINO WILL BE LOST.', VW / 2, 94, '#f8f8f8', { align: 'center', shadow: '#000' });
     Font.draw('(THE DINO-DEX IS KEPT.)', VW / 2, 104, '#c8c8d8', { align: 'center', shadow: '#000' });
     drawMenu(['YES, NEW EGG', 'NO, GO BACK'], VW / 2, 118, 12);
+  },
+};
+
+function hasAnyData() { return hasSave() || META.gold || Object.keys(META.dex).length > 0; }
+function eraseAllData() {
+  Store.del(SAVE_KEY); Store.del(META_KEY);
+  META.dex = {}; META.gold = false; META.wins = {};
+  G.p = null; G.bosses = { trex: false, boa: false };
+}
+const ConfirmErase = {
+  update(dt) {
+    UI.t += dt;
+    const { c, b } = menuNav(2);
+    if (b || (c && UI.sel === 0)) { setScene('title', { started: true }); UI.sel = 0; }
+    else if (c) { eraseAllData(); Sound.sfx('gate'); setScene('title', { started: true, msg: 'ALL DATA ERASED!', msgT: 2.5 }); }
+  },
+  draw() {
+    drawTitleBG(UI.t);
+    ctx.fillStyle = 'rgba(20,0,0,0.45)'; ctx.fillRect(0, 0, VW, VH);
+    panel(20, 56, 216, 104, '#4a1c24');
+    Font.draw('ERASE ALL DATA?', VW / 2, 64, '#ff9070', { align: 'center', shadow: '#000' });
+    Font.draw('THIS DELETES YOUR SAVED DINO,', VW / 2, 80, '#f8f8f8', { align: 'center', shadow: '#000' });
+    Font.draw('YOUR DINO-DEX AND GOLDEN EGGS.', VW / 2, 90, '#f8f8f8', { align: 'center', shadow: '#000' });
+    Font.draw('THIS CANNOT BE UNDONE!', VW / 2, 102, '#f8e060', { align: 'center', shadow: '#000' });
+    drawMenu(['NO, KEEP MY DATA', 'YES, ERASE IT ALL'], VW / 2, 120, 13);
   },
 };
 
@@ -3384,7 +3411,7 @@ const Ending = {
   },
 };
 
-const SCENES = { title: Title, confirmNew: ConfirmNew, select: Select, hatch: Hatch, play: Play, pause: Pause, map: MapScene, dex: Dex, controls: Controls, gameover: GameOver, victory: Victory, ending: Ending };
+const SCENES = { title: Title, confirmNew: ConfirmNew, confirmErase: ConfirmErase, select: Select, hatch: Hatch, play: Play, pause: Pause, map: MapScene, dex: Dex, controls: Controls, gameover: GameOver, victory: Victory, ending: Ending };
 
 // ===== main.js =====
 // ---------- Main loop ----------
