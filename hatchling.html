@@ -142,10 +142,12 @@ const Input = (() => {
   let prev = {}, cur = {}, ax = 0, ay = 0;
   let touchPulse = {}; // one-frame presses from touch buttons
   let anyPressedFlag = false;
+  const typed = [];
 
   window.addEventListener('keydown', (e) => {
     const a = KEYMAP[e.code];
     if (a) { kb[a] = true; if (!e.repeat) touchPulse[a] = true; e.preventDefault(); }
+    if (!e.repeat && /^[a-zA-Z0-9]$/.test(e.key)) { typed.push(e.key.toUpperCase()); if (typed.length > 8) typed.shift(); }
     anyPressedFlag = true;
     Sound.unlock();
   });
@@ -190,9 +192,9 @@ const Input = (() => {
   }
   function pulse(a) { touchPulse[a] = true; }
   function anyPressed() { const v = anyPressedFlag; anyPressedFlag = false; return v; }
-  function clear() { for (const k in kb) kb[k] = false; cur = {}; prev = {}; }
+  function clear() { for (const k in kb) kb[k] = false; cur = {}; prev = {}; typed.length = 0; }
   return {
-    update, pulse, anyPressed, clear, touch, touchAxis,
+    update, pulse, anyPressed, clear, touch, touchAxis, typed,
     down: (a) => !!cur[a],
     pressed: (a) => !!cur[a] && !prev[a],
     get x() { return ax; }, get y() { return ay; },
@@ -1671,9 +1673,24 @@ function buildMinimap() {
 
 // ===== game.js =====
 // ---------- Core gameplay ----------
-const SAVE_KEY = 'hatchling_save_v1', META_KEY = 'hatchling_meta_v1';
-let META = Object.assign({ dex: {}, gold: false, wins: {} }, Store.get(META_KEY) || {});
-const saveMeta = () => Store.set(META_KEY, META);
+// Save slots: 3 players, each labeled with initials, each with their own run, Dino-Dex and golden eggs.
+const SAVE_KEY = 'hatchling_save_v1', META_KEY = 'hatchling_meta_v1', SLOTS_KEY = 'hatchling_slots_v1';
+function loadSlots() {
+  let s = Store.get(SLOTS_KEY);
+  if (Array.isArray(s) && s.length === 3) return s;
+  // Fresh start: data from before save slots existed is cleared, not carried over.
+  s = [null, null, null];
+  Store.set(SLOTS_KEY, s); Store.del(SAVE_KEY); Store.del(META_KEY);
+  return s;
+}
+let SLOTS = loadSlots();
+let slotIdx = -1;
+let META = { dex: {}, gold: false, wins: {} }; // the active slot's collection
+const saveSlots = () => Store.set(SLOTS_KEY, SLOTS);
+const saveMeta = () => { if (slotIdx >= 0) saveSlots(); };
+function useSlot(i) { slotIdx = i; META = SLOTS[i]; META.dex = META.dex || {}; META.wins = META.wins || {}; }
+function newSlot(i, ini) { SLOTS[i] = { ini, run: null, dex: {}, gold: false, wins: {}, last: Date.now() }; saveSlots(); }
+const curSlot = () => (slotIdx >= 0 ? SLOTS[slotIdx] : null);
 
 const G = {
   p: null, cr: [], orbs: [], parts: [], texts: [], fx: [],
@@ -2198,9 +2215,13 @@ function saveGame() {
   let x = p.x, y = p.y;
   const z = zoneAt(Math.floor(x / 16), Math.floor(y / 16));
   if (LAIRS[z] && !G.bosses[LAIRS[z].boss]) { x = RESPAWN[z][0] * 16; y = RESPAWN[z][1] * 16; }
-  Store.set(SAVE_KEY, { v: 1, sp: p.sp, gold: p.gold, stage: p.stage, xp: p.xp, hp: Math.max(1, Math.round(p.hp)), x, y, gates: W.gates.filter((g) => g.open && !g.lair).map((g) => g.id), bosses: G.bosses, visited: G.visited, stats: G.stats });
+  const slot = curSlot();
+  if (!slot) return;
+  slot.run = { v: 1, sp: p.sp, gold: p.gold, stage: p.stage, xp: p.xp, hp: Math.max(1, Math.round(p.hp)), x, y, gates: W.gates.filter((g) => g.open && !g.lair).map((g) => g.id), bosses: G.bosses, visited: G.visited, stats: G.stats };
+  slot.last = Date.now();
+  saveSlots();
 }
-const hasSave = () => !!Store.get(SAVE_KEY);
+const hasSave = () => !!(curSlot() && curSlot().run);
 function resetRun() {
   G.cr = []; G.orbs = []; G.parts = []; G.texts = []; G.fx = []; G.toasts = []; G.banner = null; G.counts = {}; G.orbT = {};
   G.boss = null; G.zone = null; G.flash = 0; G.cam.shake = 0; G.hitstop = 0;
@@ -2215,7 +2236,7 @@ function startRun(sp, gold) {
   G.cam.x = G.p.x - VW / 2; G.cam.y = G.p.y - VH / 2;
 }
 function loadRun() {
-  const s = Store.get(SAVE_KEY);
+  const s = curSlot() && curSlot().run;
   if (!s) return false;
   genWorld(); resetRun();
   G.p = newPlayer(s.sp, s.gold);
@@ -2992,14 +3013,12 @@ const Title = {
     const { c } = menuNav(items.length);
     if (!c) return;
     const it = items[UI.sel];
-    if (it === 'NEW GAME') { if (hasSave()) setScene('confirmNew'); else setScene('select'); }
-    else if (it === 'CONTINUE') { if (loadRun()) { setScene('play'); G.zone = null; toast(['WELCOME BACK!'], '#80f080'); } }
-    else if (it === 'DINO-DEX') { UI.from = 'title'; setScene('dex'); UI.data.started = true; }
+    if (it === 'PLAY') { let best = 0; SLOTS.forEach((s, i) => { if (s && (!SLOTS[best] || s.last > SLOTS[best].last)) best = i; }); setScene('slots', { sel: best }); }
     else if (it === 'CONTROLS') { UI.from = 'title'; setScene('controls'); }
-    else if (it === 'ERASE DATA') setScene('confirmErase');
+    else if (it === 'ERASE ALL SAVES') setScene('confirmErase');
     else if (it.startsWith('SOUND')) { Sound.setMuted(!Sound.muted); UI.data.started = true; }
   },
-  items() { const a = []; if (hasSave()) a.push('CONTINUE'); a.push('NEW GAME', 'DINO-DEX', 'CONTROLS', 'SOUND: ' + (Sound.muted ? 'OFF' : 'ON')); if (hasAnyData()) a.push('ERASE DATA'); return a; },
+  items() { const a = ['PLAY', 'CONTROLS', 'SOUND: ' + (Sound.muted ? 'OFF' : 'ON')]; if (hasAnyData()) a.push('ERASE ALL SAVES'); return a; },
   draw() {
     drawTitleBG(UI.t);
     Font.draw('THE BROS PRESENT', VW / 2, 18, '#f8f8f8', { align: 'center', outline: '#101018' });
@@ -3025,21 +3044,22 @@ const Title = {
   },
 };
 const ConfirmNew = {
-  update(dt) { UI.t += dt; const { c, b } = menuNav(2); if (b || (c && UI.sel === 1)) setScene('title', { started: true }); else if (c) { Store.del(SAVE_KEY); setScene('select'); } },
+  update(dt) { UI.t += dt; const { c, b } = menuNav(2); if (b || (c && UI.sel === 0)) setScene('slotMenu', { slot: slotIdx }); else if (c) { curSlot().run = null; saveSlots(); setScene('select'); } },
   draw() {
     drawTitleBG(UI.t);
     panel(28, 70, 200, 76, '#402030');
-    Font.draw('START OVER?', VW / 2, 80, '#f8e060', { align: 'center', shadow: '#000' });
-    Font.draw('YOUR SAVED DINO WILL BE LOST.', VW / 2, 94, '#f8f8f8', { align: 'center', shadow: '#000' });
+    Font.draw('START A NEW EGG?', VW / 2, 80, '#f8e060', { align: 'center', shadow: '#000' });
+    Font.draw(curSlot().ini + "'S DINO WILL BE LOST.", VW / 2, 94, '#f8f8f8', { align: 'center', shadow: '#000' });
     Font.draw('(THE DINO-DEX IS KEPT.)', VW / 2, 104, '#c8c8d8', { align: 'center', shadow: '#000' });
-    drawMenu(['YES, NEW EGG', 'NO, GO BACK'], VW / 2, 118, 12);
+    drawMenu(['NO, GO BACK', 'YES, NEW EGG'], VW / 2, 118, 12);
   },
 };
 
-function hasAnyData() { return hasSave() || META.gold || Object.keys(META.dex).length > 0; }
+function hasAnyData() { return SLOTS.some(Boolean); }
 function eraseAllData() {
+  SLOTS = [null, null, null]; saveSlots();
   Store.del(SAVE_KEY); Store.del(META_KEY);
-  META.dex = {}; META.gold = false; META.wins = {};
+  slotIdx = -1; META = { dex: {}, gold: false, wins: {} };
   G.p = null; G.bosses = { trex: false, boa: false };
 }
 const ConfirmErase = {
@@ -3047,17 +3067,183 @@ const ConfirmErase = {
     UI.t += dt;
     const { c, b } = menuNav(2);
     if (b || (c && UI.sel === 0)) { setScene('title', { started: true }); UI.sel = 0; }
-    else if (c) { eraseAllData(); Sound.sfx('gate'); setScene('title', { started: true, msg: 'ALL DATA ERASED!', msgT: 2.5 }); }
+    else if (c) { eraseAllData(); Sound.sfx('gate'); setScene('title', { started: true, msg: 'ALL SAVES ERASED!', msgT: 2.5 }); }
   },
   draw() {
     drawTitleBG(UI.t);
     ctx.fillStyle = 'rgba(20,0,0,0.45)'; ctx.fillRect(0, 0, VW, VH);
     panel(20, 56, 216, 104, '#4a1c24');
-    Font.draw('ERASE ALL DATA?', VW / 2, 64, '#ff9070', { align: 'center', shadow: '#000' });
-    Font.draw('THIS DELETES YOUR SAVED DINO,', VW / 2, 80, '#f8f8f8', { align: 'center', shadow: '#000' });
-    Font.draw('YOUR DINO-DEX AND GOLDEN EGGS.', VW / 2, 90, '#f8f8f8', { align: 'center', shadow: '#000' });
+    Font.draw('ERASE ALL 3 SAVES?', VW / 2, 64, '#ff9070', { align: 'center', shadow: '#000' });
+    Font.draw('THIS DELETES EVERY SAVED DINO,', VW / 2, 80, '#f8f8f8', { align: 'center', shadow: '#000' });
+    Font.draw('EVERY DINO-DEX AND GOLDEN EGG.', VW / 2, 90, '#f8f8f8', { align: 'center', shadow: '#000' });
     Font.draw('THIS CANNOT BE UNDONE!', VW / 2, 102, '#f8e060', { align: 'center', shadow: '#000' });
     drawMenu(['NO, KEEP MY DATA', 'YES, ERASE IT ALL'], VW / 2, 120, 13);
+  },
+};
+
+// ---------- Save slots ----------
+function drawSlotCard(i, x, y, w, h, sel) {
+  const s = SLOTS[i];
+  panel(x, y, w, h, sel ? '#30508c' : '#1c2c58', sel ? '#f8e060' : '#a8a8c0');
+  Font.draw(String(i + 1), x + 7, y + 6, '#8090c0');
+  if (!s) {
+    Font.draw('- EMPTY -', x + w / 2, y + h / 2 - 9, '#c8c8d8', { align: 'center', shadow: '#000' });
+    Font.draw('START A NEW GAME', x + w / 2, y + h / 2 + 2, '#80f080', { align: 'center', shadow: '#000' });
+    return;
+  }
+  Font.draw(s.ini || '???', x + 18, y + h / 2 - 7, '#f8e060', { scale: 2, shadow: '#000' });
+  const r = s.run, dexN = DEX_ORDER.filter((k) => s.dex && s.dex[k]).length;
+  const tx = x + 108;
+  if (r && SPECIES[r.sp]) {
+    const spr = modelSprite(SPECIES[r.sp].model, 30, sel ? Math.floor(UI.t * 4) % 2 : 0, 'walk', MATURITY[r.stage] || 0, r.gold);
+    drawShadow(x + 86, y + h - 9, 9); drawSpr(spr, x + 86, y + h - 9);
+    Font.draw(SPECIES[r.sp].name, tx, y + 7, '#ffffff', { shadow: '#000' });
+    Font.draw(STAGES[r.stage].name + '  ' + fmtTime(r.stats ? r.stats.time : 0), tx, y + 18, '#c8f0c0', { shadow: '#000' });
+    Font.draw('DEX ' + dexN + '/' + DEX_ORDER.length, tx, y + 29, '#a0c8f8', { shadow: '#000' });
+    if (r.bosses && r.bosses.trex) Font.draw('REX', tx + 64, y + 29, '#ff9070', { shadow: '#000' });
+    if (r.bosses && r.bosses.boa) Font.draw('BOA', tx + 88, y + 29, '#80f080', { shadow: '#000' });
+  } else {
+    Font.draw('NO DINO YET', tx, y + 12, '#c8c8d8', { shadow: '#000' });
+    Font.draw('DEX ' + dexN + '/' + DEX_ORDER.length, tx, y + 24, '#a0c8f8', { shadow: '#000' });
+  }
+  if (s.gold) Font.draw('~', x + w - 12, y + 6, '#f8d040', { shadow: '#000' });
+}
+function drawSlots(sel) {
+  drawTitleBG(UI.t);
+  ctx.fillStyle = 'rgba(0,0,20,0.35)'; ctx.fillRect(0, 0, VW, VH);
+  Font.draw('CHOOSE YOUR SAVE', VW / 2 + 10, 7, '#f8e060', { align: 'center', outline: '#101018' });
+  for (let i = 0; i < 3; i++) drawSlotCard(i, 14, 20 + i * 60, 228, 56, i === sel);
+}
+const Slots = {
+  update(dt) {
+    UI.t += dt;
+    const d = UI.data;
+    if (!d.init) { d.init = true; if (d.sel >= 0) UI.sel = d.sel; }
+    if (d.msgT > 0) d.msgT -= dt;
+    const { c, b } = menuNav(3);
+    if (b) { setScene('title', { started: true }); return; }
+    if (!c) return;
+    const s = SLOTS[UI.sel];
+    if (!s) setScene('initials', { mode: 'new', slot: UI.sel });
+    else if (!s.ini) setScene('initials', { mode: 'name', slot: UI.sel });
+    else setScene('slotMenu', { slot: UI.sel });
+  },
+  draw() {
+    drawSlots(UI.sel);
+    for (let i = 0; i < 3; i++) if (tapped(14, 20 + i * 60, 228, 56)) { if (UI.sel === i || Touch.enabled) UI.confirm = true; UI.sel = i; }
+    if (UI.data.msgT > 0) { panel(VW / 2 - 60, 98, 120, 16, '#2c5030'); Font.draw(UI.data.msg, VW / 2, 103, '#a0ff90', { align: 'center', shadow: '#000' }); }
+    backButton(true);
+  },
+};
+const SlotMenu = {
+  items() { const s = SLOTS[UI.data.slot]; const a = []; if (s && s.run) a.push('CONTINUE'); a.push('NEW EGG', 'DINO-DEX', 'ERASE SAVE', 'BACK'); return a; },
+  update(dt) {
+    UI.t += dt;
+    const i = UI.data.slot, s = SLOTS[i];
+    if (!s) { setScene('slots', { sel: i }); return; }
+    const items = this.items();
+    const { c, b } = menuNav(items.length);
+    if (b) { setScene('slots', { sel: i }); return; }
+    if (!c) return;
+    const it = items[UI.sel];
+    useSlot(i);
+    if (it === 'CONTINUE') { if (loadRun()) { setScene('play'); G.zone = null; toast(['WELCOME BACK, ' + s.ini + '!'], '#80f080'); } }
+    else if (it === 'NEW EGG') setScene(s.run ? 'confirmNew' : 'select');
+    else if (it === 'DINO-DEX') { UI.from = 'slots'; setScene('dex'); }
+    else if (it === 'ERASE SAVE') setScene('confirmSlotErase', { slot: i });
+    else setScene('slots', { sel: i });
+  },
+  draw() {
+    const i = UI.data.slot;
+    drawSlots(i);
+    ctx.fillStyle = 'rgba(0,0,20,0.45)'; ctx.fillRect(0, 0, VW, VH);
+    drawSlotCard(i, 14, 20 + i * 60, 228, 56, true);
+    const items = this.items(), h = items.length * 12 + 22;
+    const py = i === 2 ? 20 + i * 60 - h - 4 : 20 + i * 60 + 60;
+    panel(VW / 2 - 60, py, 120, h, '#203060');
+    Font.draw('PLAYER ' + (SLOTS[i] ? SLOTS[i].ini : ''), VW / 2, py + 6, '#c8d0f8', { align: 'center', shadow: '#000' });
+    drawMenu(items, VW / 2, py + 18, 12);
+  },
+};
+const ConfirmSlotErase = {
+  update(dt) {
+    UI.t += dt;
+    const i = UI.data.slot;
+    const { c, b } = menuNav(2);
+    if (b || (c && UI.sel === 0)) setScene('slotMenu', { slot: i });
+    else if (c) { SLOTS[i] = null; saveSlots(); if (slotIdx === i) { slotIdx = -1; META = { dex: {}, gold: false, wins: {} }; G.p = null; } Sound.sfx('gate'); setScene('slots', { sel: i, msg: 'SAVE ERASED!', msgT: 2 }); }
+  },
+  draw() {
+    const i = UI.data.slot, s = SLOTS[i];
+    drawSlots(i);
+    ctx.fillStyle = 'rgba(20,0,0,0.55)'; ctx.fillRect(0, 0, VW, VH);
+    panel(20, 56, 216, 104, '#4a1c24');
+    Font.draw('ERASE ' + (s ? s.ini : '') + "'S SAVE?", VW / 2, 64, '#ff9070', { align: 'center', shadow: '#000' });
+    Font.draw("THIS DELETES THIS PLAYER'S DINO,", VW / 2, 80, '#f8f8f8', { align: 'center', shadow: '#000' });
+    Font.draw('DINO-DEX AND GOLDEN EGGS.', VW / 2, 90, '#f8f8f8', { align: 'center', shadow: '#000' });
+    Font.draw('THIS CANNOT BE UNDONE!', VW / 2, 102, '#f8e060', { align: 'center', shadow: '#000' });
+    drawMenu(['NO, KEEP IT', 'YES, ERASE IT'], VW / 2, 120, 13);
+  },
+};
+
+// ---------- Initials entry (arcade style) ----------
+const CHARSET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+function tri(x, y, up, col) { for (let r = 0; r < 5; r++) rect(x - r, y + (up ? r : 4 - r), r * 2 + 1, 1, col); }
+const Initials = {
+  update(dt) {
+    UI.t += dt;
+    const d = UI.data;
+    if (!d.init) { d.init = true; d.ch = [0, 0, 0]; d.cur = 0; d.rep = 0; d.tap = null; }
+    const chg = (k, dir) => { d.ch[k] = (d.ch[k] + dir + CHARSET.length) % CHARSET.length; Sound.sfx('menu'); };
+    // typing on a keyboard
+    let typed = false;
+    while (Input.typed.length) { const k = CHARSET.indexOf(Input.typed.shift()); if (k >= 0 && d.cur < 3) { d.ch[d.cur] = k; d.cur++; typed = true; Sound.sfx('menu'); } }
+    if (typed) { UI.confirm = false; return; }
+    // taps on arrows / letters / OK
+    if (d.tap) { const t = d.tap; d.tap = null; if (t.k === 'ok') UI.confirm = true; else { d.cur = t.i; if (t.dir) chg(t.i, t.dir); } }
+    if (UI.back || Input.pressed('b')) { UI.back = false; Sound.sfx('back'); if (d.cur > 0 && !Touch.enabled) d.cur--; else setScene('slots', { sel: d.slot }); return; }
+    if (Input.pressed('left')) { d.cur = Math.max(0, d.cur - 1); Sound.sfx('menu'); }
+    if (Input.pressed('right')) { d.cur = Math.min(3, d.cur + 1); Sound.sfx('menu'); }
+    if (d.cur < 3) {
+      if (Input.pressed('up')) { chg(d.cur, 1); d.rep = 0; }
+      else if (Input.pressed('down')) { chg(d.cur, -1); d.rep = 0; }
+      else if (Input.down('up') || Input.down('down')) { d.rep += dt; if (d.rep > 0.35) { d.rep -= 0.08; chg(d.cur, Input.down('up') ? 1 : -1); } }
+      else d.rep = 0;
+    }
+    const ok = UI.confirm || Input.pressed('start') || (Input.pressed('a') && d.cur === 3);
+    UI.confirm = false;
+    if (Input.pressed('a') && d.cur < 3) { d.cur++; Sound.sfx('menu'); return; }
+    if (!ok) return;
+    const ini = d.ch.map((k) => CHARSET[k]).join('');
+    Sound.sfx('select');
+    if (d.mode === 'new') { newSlot(d.slot, ini); useSlot(d.slot); setScene('select'); }
+    else { SLOTS[d.slot].ini = ini; saveSlots(); setScene('slotMenu', { slot: d.slot }); }
+  },
+  draw() {
+    const d = UI.data;
+    drawTitleBG(UI.t);
+    ctx.fillStyle = 'rgba(0,0,20,0.4)'; ctx.fillRect(0, 0, VW, VH);
+    panel(28, 30, 200, 150, '#203060');
+    Font.draw('ENTER YOUR INITIALS', VW / 2, 40, '#f8e060', { align: 'center', shadow: '#000' });
+    Font.draw('SAVE ' + ((d.slot || 0) + 1), VW / 2, 52, '#c8d0f8', { align: 'center', shadow: '#000' });
+    if (!d.init) return;
+    for (let i = 0; i < 3; i++) {
+      const cx = VW / 2 + (i - 1) * 34, sel = d.cur === i;
+      const col = sel ? '#f8e060' : '#a0a8c8';
+      tri(cx, 70, true, col); tri(cx, 124, false, col);
+      if (sel && Math.floor(UI.t * 3) % 2 === 0) rect(cx - 11, 80, 22, 40, '#30508c');
+      Font.draw(CHARSET[d.ch[i]], cx - 7, 89, sel ? '#ffffff' : '#c8c8d8', { scale: 3, shadow: '#000' });
+      rect(cx - 9, 116, 18, 2, sel ? '#f8e060' : '#506090');
+      if (tapped(cx - 14, 62, 28, 18)) d.tap = { i, dir: 1 };
+      else if (tapped(cx - 14, 120, 28, 18)) d.tap = { i, dir: -1 };
+      else if (tapped(cx - 14, 80, 28, 40)) d.tap = { i, dir: 0 };
+    }
+    const okSel = d.cur === 3;
+    panel(VW / 2 - 22, 140, 44, 18, okSel ? '#408040' : '#283860', okSel ? '#f8e060' : '#a8a8c0');
+    Font.draw('OK', VW / 2, 146, okSel ? '#ffffff' : '#c8c8d8', { align: 'center', shadow: '#000' });
+    if (tapped(VW / 2 - 26, 136, 52, 26)) d.tap = { k: 'ok' };
+    Font.draw(Touch.enabled ? 'TAP THE ARROWS, THEN OK' : 'TYPE, OR USE ARROWS + A', VW / 2, 166, '#a0e0a0', { align: 'center', shadow: '#000' });
+    backButton(true);
   },
 };
 
@@ -3070,7 +3256,7 @@ const Select = {
     if (Input.pressed('left')) { UI.sel = (UI.sel + 3) % 4; Sound.sfx('menu'); }
     if (Input.pressed('right')) { UI.sel = (UI.sel + 1) % 4; Sound.sfx('menu'); }
     if (META.gold && (Input.pressed('down') || Input.pressed('up') || UI.data.toggle)) { d.gold = !d.gold; Sound.sfx('power'); UI.data.toggle = false; }
-    if (UI.back || Input.pressed('b')) { UI.back = false; Sound.sfx('back'); setScene('title', { started: true }); return; }
+    if (UI.back || Input.pressed('b')) { UI.back = false; Sound.sfx('back'); setScene('slots', { sel: slotIdx }); return; }
     if (UI.confirm || Input.pressed('a') || Input.pressed('start')) { UI.confirm = false; Sound.sfx('select'); setScene('hatch', { sp: SPECIES_ORDER[UI.sel], gold: d.gold }); }
   },
   draw() {
@@ -3146,6 +3332,7 @@ const Hatch = {
         UI.confirm = false;
         startRun(d.sp, d.gold);
         setScene('play');
+        saveGame();
         Sound.play('nest');
         G.zone = 'nest'; banner('NESTING GROUNDS', 'GROW UP BIG AND STRONG!');
         setTimeout(() => { if (G.scene === 'play') toast(['EAT CREATURES WITH A', 'GREEN OUTLINE TO GROW!', 'RUN FROM RED ONES!'], '#80f080', 5); }, 2600);
@@ -3225,7 +3412,7 @@ const Pause = {
     drawMenu(this.items.map((i) => (i === 'SOUND' ? 'SOUND: ' + (Sound.muted ? 'OFF' : 'ON') : i)), VW / 2, 66, 13);
     const p = G.p;
     Font.draw('EATEN: ' + G.stats.eaten + '   TIME: ' + fmtTime(G.stats.time), VW / 2, 160, '#c8d0f8', { align: 'center', outline: '#101018' });
-    Font.draw(SPECIES[p.sp].name + ' - ' + STAGES[p.stage].name, VW / 2, 172, '#f8f8f8', { align: 'center', outline: '#101018' });
+    Font.draw((curSlot() ? curSlot().ini + ': ' : '') + SPECIES[p.sp].name + ' - ' + STAGES[p.stage].name, VW / 2, 172, '#f8f8f8', { align: 'center', outline: '#101018' });
   },
 };
 function fmtTime(s) { s = Math.floor(s); const m = Math.floor(s / 60), ss = s % 60; return m + ':' + (ss < 10 ? '0' : '') + ss; }
@@ -3279,7 +3466,7 @@ const Dex = {
     if (Input.pressed('right')) { UI.sel = (UI.sel + 1) % n; Sound.sfx('menu'); }
     if (Input.pressed('up')) { UI.sel = (UI.sel + n - cols) % n; Sound.sfx('menu'); }
     if (Input.pressed('down')) { UI.sel = (UI.sel + cols) % n; Sound.sfx('menu'); }
-    if (UI.back || Input.pressed('b') || Input.pressed('start')) { UI.back = false; Sound.sfx('back'); setScene(UI.from === 'pause' ? 'pause' : 'title', { started: true }); }
+    if (UI.back || Input.pressed('b') || Input.pressed('start')) { UI.back = false; Sound.sfx('back'); if (UI.from === 'pause') setScene('pause'); else if (UI.from === 'slots') setScene('slotMenu', { slot: slotIdx }); else setScene('title', { started: true }); }
   },
   thumb(id, x, y, known) {
     const d = dexDef(id);
@@ -3292,7 +3479,7 @@ const Dex = {
   draw() {
     rect(0, 0, VW, VH, '#182038');
     const known = DEX_ORDER.filter((k) => META.dex[k]).length;
-    Font.draw('DINO-DEX  ' + known + '/' + DEX_ORDER.length, VW / 2, 5, '#f8e060', { align: 'center', outline: '#101018' });
+    Font.draw((curSlot() && curSlot().ini ? curSlot().ini + "'S " : '') + 'DINO-DEX  ' + known + '/' + DEX_ORDER.length, VW / 2 + 12, 5, '#f8e060', { align: 'center', outline: '#101018' });
     const cols = 6, cw = 40, ch = 30, gx = Math.round((VW - cols * cw) / 2), gy = 16;
     DEX_ORDER.forEach((id, i) => {
       const cx = gx + (i % cols) * cw, cy = gy + Math.floor(i / cols) * ch;
@@ -3411,14 +3598,14 @@ const Ending = {
   },
 };
 
-const SCENES = { title: Title, confirmNew: ConfirmNew, confirmErase: ConfirmErase, select: Select, hatch: Hatch, play: Play, pause: Pause, map: MapScene, dex: Dex, controls: Controls, gameover: GameOver, victory: Victory, ending: Ending };
+const SCENES = { title: Title, confirmNew: ConfirmNew, confirmErase: ConfirmErase, slots: Slots, slotMenu: SlotMenu, confirmSlotErase: ConfirmSlotErase, initials: Initials, select: Select, hatch: Hatch, play: Play, pause: Pause, map: MapScene, dex: Dex, controls: Controls, gameover: GameOver, victory: Victory, ending: Ending };
 
 // ===== main.js =====
 // ---------- Main loop ----------
 const STEP = 1 / 60;
 let lastT = performance.now(), acc = 0;
 function update(dt) {
-  if (Input.pressed('mute')) Sound.setMuted(!Sound.muted);
+  if (Input.pressed('mute') && G.scene !== 'initials') Sound.setMuted(!Sound.muted);
   const sc = SCENES[G.scene];
   if (sc) sc.update(dt);
 }
@@ -3442,7 +3629,7 @@ function frame(now) {
   try { draw(); } catch (e) { console.error(e); }
 }
 // debug/test hook (harmless in normal play)
-window.__hatch = { step: (n) => { for (let i = 0; i < n; i++) { Input.update(); update(STEP); } }, Input, respawnPlayer, G, W, setScene, startRun, loadRun, SCENES, META, Sound, modelSprite, propSprite, gateSprite, boaHeadSprite, boaSegSprite, eggSprite, drawSpr, CR, SPECIES, STAGES, ctx, Font, gainXp, startBoss, updateSize, zoneAt, RESPAWN };
+window.__hatch = { step: (n) => { for (let i = 0; i < n; i++) { Input.update(); update(STEP); } }, Input, respawnPlayer, G, W, setScene, startRun, loadRun, SCENES, get META() { return META; }, get SLOTS() { return SLOTS; }, get slotIdx() { return slotIdx; }, Sound, modelSprite, propSprite, gateSprite, boaHeadSprite, boaSegSprite, eggSprite, drawSpr, CR, SPECIES, STAGES, ctx, Font, gainXp, startBoss, updateSize, zoneAt, RESPAWN };
 setScene('title');
 requestAnimationFrame(frame);
 

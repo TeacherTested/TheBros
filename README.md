@@ -36,8 +36,8 @@
 - 7 power-up orbs: Speed, Shield, Prey Magnet, 2x Growth, Camouflage, Mighty Roar and Heal
 - 20+ prehistoric creatures, each with a real fact in the **Dino-Dex**
 - Two multi-phase boss fights
-- Autosave: progress and the Dino-Dex are saved in the browser
-- **Erase Data** on the title screen wipes the saved dino, Dino-Dex and golden eggs so a new player can start fresh (it asks to confirm first)
+- **3 save slots** labeled with arcade-style initials. Each player gets their own dino, Dino-Dex and golden eggs, and the game autosaves as you play
+- **Erase Save** (one player, from that player's save menu) and **Erase All Saves** (title screen) for a fresh start. Both ask to confirm first
 - Chiptune music with SNES-style echo
 
 ## Playing it online
