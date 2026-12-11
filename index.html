@@ -5,16 +5,574 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TheBros</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }
+  html { background: #070920; }
+  body { margin: 0; font-family: system-ui, sans-serif; line-height: 1.5; color: #f6efd9; }
+  /* Animated pixel-art background (drawn by the script at the bottom) */
+  #scene { position: fixed; left: 0; top: 0; width: 100%; height: 100vh; height: 100lvh; overflow: hidden; z-index: 0; pointer-events: none; }
+  #scene canvas { display: block; image-rendering: crisp-edges; image-rendering: pixelated; }
+  /* The list of apps sits in a pixel-style box on top */
+  main {
+    position: relative; z-index: 1; box-sizing: border-box;
+    width: calc(100% - 3rem); max-width: 32rem; margin: 3rem auto; padding: 1.25rem 1.5rem;
+    background: rgba(10, 12, 32, 0.8);
+    box-shadow:
+      0 -4px #f2e6c2, 0 4px #f2e6c2, -4px 0 #f2e6c2, 4px 0 #f2e6c2,
+      0 -8px #1a1430, 0 8px #1a1430, -8px 0 #1a1430, 8px 0 #1a1430,
+      -4px -4px #1a1430, 4px -4px #1a1430, -4px 4px #1a1430, 4px 4px #1a1430;
+  }
+  h1 { margin: 0 0 1rem; font: bold 2.25rem/1.1 ui-monospace, "Courier New", monospace; letter-spacing: 0.06em; color: #ffd84a; text-shadow: 3px 3px 0 #8a3414; }
+  ul { margin: 0; padding-left: 1.25rem; }
   li { margin-bottom: 1rem; }
-  a { font-size: 1.25rem; font-weight: bold; }
+  li:last-of-type { margin-bottom: 0; }
+  a { font-size: 1.25rem; font-weight: bold; color: #8fe36b; }
+  a:hover, a:focus { color: #ffd84a; }
 </style>
 </head>
 <body>
+<div id="scene" aria-hidden="true"><canvas id="sky"></canvas></div>
+<main>
 <h1>TheBros</h1>
 <ul>
   <li><a href="hatchling.html">HATCHLING: Rise to Apex</a><br>SNES-style dino game: hatch, eat, grow, and take down the T-Rex.</li>
   <!-- To add an app: put its .html file in this repo and copy the line above. -->
 </ul>
+</main>
+<script>
+/* Pixel-art jungle background: dinosaurs, a starry night, then a sunrise.
+   The stars drift left. When the last one has left the screen, the sun comes
+   up on the right and travels left at the same speed. After it sets, night
+   (and a fresh sky of stars) comes back and the cycle repeats. */
+(() => {
+'use strict';
+const CROSS_SECONDS = 45; // how many seconds the stars take to cross the screen (the sun moves at the same speed)
+
+const box = document.getElementById('scene');
+const cv = document.getElementById('sky');
+const ctx = cv.getContext('2d');
+const card = document.querySelector('main');
+let W = 0, H = 0, S = 0, groundY = 0;
+let skyImg, land, lctx, back, front, sunDay, sunWarm, sunR = 8, discs = [];
+let volc = { x: 0, top: 0, lava: [] };
+
+// ---------- helpers ----------
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (t) => t * t * (3 - 2 * t);
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const px = (g, c, x, y, w = 1, h = 1) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+function rng(seed) { // small seeded random so the jungle looks the same on every visit
+  return () => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---------- sprites (drawn facing right; flipped when walking left) ----------
+function sprite(rows, pal) {
+  const h = rows.length, w = Math.max(...rows.map(r => r.length));
+  const r = mk(w, h), g = r.getContext('2d');
+  rows.forEach((row, y) => [...row].forEach((ch, x) => { if (pal[ch]) px(g, pal[ch], x, y); }));
+  const l = mk(w, h), lg = l.getContext('2d');
+  lg.translate(w, 0); lg.scale(-1, 1); lg.drawImage(r, 0, 0);
+  return { r, l, w, h };
+}
+const frames = (body, legs, pal) => legs.map(lr => sprite(body.concat(lr), pal));
+
+const BRACHIO = frames([
+  '..........................ddd.....',
+  '.........................ggggg....',
+  '.........................ggegggg..',
+  '.........................gggggggg.',
+  '.........................gggg.....',
+  '........................gggg......',
+  '........................ggg.......',
+  '.......................gggg.......',
+  '.......................ggg........',
+  '......................gggg........',
+  '......................ggg.........',
+  '.....................gggg.........',
+  '.....................ggg..........',
+  '....................gggg..........',
+  '..........gggggggggggggg..........',
+  '.......gggggggpgggggggggg.........',
+  '.....ggggggggggggggpggggg.........',
+  '...gggggpggggggggggggggggg........',
+  '..gggggggggggggggggggggggg........',
+  '.ggg.dddddddddddddddddddd.........',
+  'gg....llllllllllllllllll..........',
+], [[
+  '......ddd.ggg......ddd.ggg........',
+  '......ddd.ggg......ddd.ggg........',
+  '......ddd.ggg......ddd.ggg........',
+  '......ddd.ggg......ddd.ggg........',
+  '......ddd.ggg......ddd.ggg........',
+  '.....dddd.gggg....dddd.gggg.......',
+], [
+  '......ddd.ggg......ddd.ggg........',
+  '......ddd.ggg......ddd.ggg........',
+  '.....ddd...ggg....ddd...ggg.......',
+  '.....ddd...ggg....ddd...ggg.......',
+  '.....ddd...ggg....ddd...ggg.......',
+  '....dddd...gggg..dddd...gggg......',
+]], { g: '#6f9e55', d: '#4b7a3c', p: '#5c8a47', l: '#b6d08a', e: '#14200e' });
+
+const REX = frames([
+  '.................rrrrrrrr...',
+  '................rrrrerrrrrr.',
+  '................rrrrrrrrrrrr',
+  '................rrrrrmmmmmmm',
+  '................rrrrrwrwrwr.',
+  '...............rrrrrrrrrr...',
+  '..............rrrrrr........',
+  '............rrrrrrrrr.......',
+  '.........rrrrrrrrrrrrdd.....',
+  '.......rrrrrrrrrrrrrr..d....',
+  '....rrrrrrrrrrrrrrrrr.......',
+  '.rrrrrrrrrrrrrrrrrrr........',
+  'rrr....rrrrlllllllll........',
+  '.........rrrrrrlll..........',
+  '.........rrrrrrr............',
+], [[
+  '.........dddrrr.............',
+  '.........ddd.rrr............',
+  '........ddd...rrr...........',
+  '........ddd...rrr...........',
+  '.......dddd...rrrr..........',
+], [
+  '.........rrrddd.............',
+  '.........rrr.ddd............',
+  '........rrr...ddd...........',
+  '........rrr...ddd...........',
+  '.......rrrr...dddd..........',
+]], { r: '#a35c33', d: '#713c1d', l: '#e0b47c', e: '#1a0d06', m: '#4a160c', w: '#f6efdc' });
+
+const TRIKE = frames([
+  '....................kk..........',
+  '...................kffk.......h.',
+  '..................kfffk......hh.',
+  '..................kffffk....hh..',
+  '..................kfffftt.hht...',
+  '.........tttttttt.kffftttttt....',
+  '......tttttttttttttffftttettt.h.',
+  '....tttttttttttttttttfftttttttbb',
+  '..ttttttttttttttttttttttttttbb..',
+  '.ttt.ttttttttttttttttttt.tttt...',
+  'tt....lllllllllllllllll.........',
+], [[
+  '.....ddd.ttt.......ddd.ttt......',
+  '.....ddd.ttt.......ddd.ttt......',
+  '.....ddd.ttt.......ddd.ttt......',
+  '.....ddd.ttt.......ddd.ttt......',
+], [
+  '.....ddd.ttt.......ddd.ttt......',
+  '.....ddd.ttt.......ddd.ttt......',
+  '....ddd...ttt.....ddd...ttt.....',
+  '....ddd...ttt.....ddd...ttt.....',
+]], { t: '#c9853c', d: '#93591f', l: '#efc98f', f: '#e3b04f', k: '#8f4c1c', h: '#f4ecd6', e: '#1b1008', b: '#4e3420' });
+
+const PTERO_PAL = { p: '#b65a43', w: '#7e3527', c: '#f0a640', e: '#111111', y: '#ecd29a' };
+const PTERO = [
+  sprite([
+    '...w..............',
+    '...ww.............',
+    '....www.....cc....',
+    '...pppppppppppepyy',
+    '......pp..........',
+    '..................',
+    '..................',
+  ], PTERO_PAL),
+  sprite([
+    '..................',
+    '..................',
+    '............cc....',
+    '...pppppppppppepyy',
+    '.....wwwpp........',
+    '....ww............',
+    '...w..............',
+  ], PTERO_PAL),
+];
+
+// ---------- the world ----------
+const dinos = [
+  { f: BRACHIO, x: 0.10, dir: 1, v: 2.6, dy: -3, step: 0.55 },
+  { f: TRIKE, x: 0.52, dir: 1, v: 3.6, dy: 0, step: 0.42 },
+  { f: REX, x: 0.80, dir: -1, v: 5, dy: 2, step: 0.32 },
+];
+const pteros = [{ on: false, wait: 2 }, { on: false, wait: 8 }];
+let smoke = [], smokeT = 0;
+
+let state = 'night', tNight = 99, sunX = 0, stars = [], time = 0;
+const speed = () => W / CROSS_SECONDS;
+const sunStart = () => W * 0.86, sunEnd = () => W * 0.14;
+const STAR_COLORS = ['#ffffff', '#ffffff', '#fff4c8', '#d4e2ff'];
+
+function makeStars() {
+  const n = Math.round(W * H * 0.62 / 95), arr = [];
+  for (let i = 0; i < n; i++) {
+    const big = Math.random() < 0.07;
+    arr.push({
+      x: Math.random() * W,
+      y: Math.floor(Math.pow(Math.random(), 1.25) * H * 0.62),
+      a: big ? 1 : 0.35 + Math.random() * 0.6,
+      big,
+      c: STAR_COLORS[(Math.random() * STAR_COLORS.length) | 0],
+      tw: Math.random() < 0.35 ? 1.5 + Math.random() * 3 : 0,
+      ph: Math.random() * 6.283,
+    });
+  }
+  return arr;
+}
+function startNight(afterSunset) { state = 'night'; tNight = afterSunset ? 0 : 99; stars = makeStars(); }
+function startDay() { state = 'day'; sunX = sunStart(); }
+
+// ---------- building the jungle (redone when the window size changes) ----------
+function crown(g, cx, cy, r, base, hi, lo) {
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    if (dx * dx + dy * dy > r * r + r * 0.6) continue;
+    const s = dx + dy * 1.3;
+    let c = base;
+    if (s < -r * 0.6) c = hi;
+    else if (s > r * 0.8) c = lo;
+    else if (s < -r * 0.3 && ((dx + dy) & 1)) c = hi;
+    px(g, c, cx + dx, cy + dy);
+  }
+}
+function palm(g, x0, yb, h, lean, R) {
+  let tx = x0, ty = yb - h;
+  for (let i = 0; i <= h; i++) {
+    const t = i / h, x = Math.round(x0 + lean * t * t), y = yb - i;
+    px(g, i % 4 === 0 ? '#5a3d22' : '#80592f', x, y, 2, 1);
+    px(g, '#4a321c', x + 2, y);
+    if (i === h) { tx = x + 1; ty = y; }
+  }
+  for (const a of [-2.95, -2.45, -1.95, -1.2, -0.7, -0.2]) {
+    const len = 9 + Math.floor(R() * 5), droop = 0.045 + R() * 0.03;
+    for (let j = 1; j <= len; j++) {
+      const x = Math.round(tx + Math.cos(a) * j), y = Math.round(ty + Math.sin(a) * j + droop * j * j);
+      px(g, '#3f9140', x, y);
+      if (j > 2 && j < len - 1) { px(g, '#2a6c30', x, y + 1); if (j % 2 === 0) px(g, '#2a6c30', x, y + 2); }
+    }
+  }
+  px(g, '#5a3a1a', tx - 1, ty + 1); px(g, '#5a3a1a', tx + 1, ty + 1); px(g, '#5a3a1a', tx, ty + 2);
+}
+function fern(g, x0, yb, h, R) {
+  for (const a0 of [-2.65, -2.2, -1.75, -1.4, -0.95, -0.5]) {
+    const a = a0 + (R() - 0.5) * 0.2, len = Math.round(h * (0.8 + R() * 0.3) / 0.7), droop = 0.3 / len;
+    for (let j = 0; j <= len; j++) {
+      const x = Math.round(x0 + Math.cos(a) * j * 1.1), y = Math.round(yb + Math.sin(a) * j + droop * j * j);
+      px(g, '#1f5a2a', x, y);
+      if (j > 1 && j < len - 1 && (j & 1)) { px(g, '#2c7434', x - 1, y); px(g, '#2c7434', x + 1, y - 1); }
+    }
+  }
+}
+function makeSun(r, core, mid, rim, halo) {
+  const o = r + 4, c = mk(o * 2 + 1, o * 2 + 1), g = c.getContext('2d');
+  for (let y = -o; y <= o; y++) for (let x = -o; x <= o; x++) {
+    const d = Math.sqrt(x * x + y * y);
+    let col = null;
+    if (d <= r * 0.55) col = core;
+    else if (d <= r - 0.8) col = mid;
+    else if (d <= r + 0.5) col = rim;
+    else if (d <= r + 3.5 && ((x + y) & 1) === 0) { g.globalAlpha = 0.55 * (1 - (d - r) / 4); col = halo; }
+    if (col) { px(g, col, x + o, y + o); g.globalAlpha = 1; }
+  }
+  return c;
+}
+
+function buildWorld() {
+  const R = rng(20261210);
+  groundY = Math.round(H * 0.86);
+  back = mk(W, H); front = mk(W, H); land = mk(W, H);
+  const b = back.getContext('2d'), f = front.getContext('2d');
+  lctx = land.getContext('2d');
+  skyImg = ctx.createImageData(W, H);
+
+  // far mountains
+  const a1 = R() * 6.28, a2 = R() * 6.28, a3 = R() * 6.28;
+  for (let x = 0; x < W; x++) {
+    const y = Math.round(H * 0.55 - H * 0.05 * Math.sin(x * 0.019 + a1) - H * 0.028 * Math.sin(x * 0.051 + a2) - H * 0.01 * Math.sin(x * 0.14 + a3));
+    px(b, '#5a7494', x, y, 1, H - y);
+    px(b, '#7b95b2', x, y);
+  }
+
+  // volcano
+  volc = { x: Math.round(W * 0.27), top: Math.round(H * 0.4), lava: [] };
+  const vBase = Math.round(H * 0.7);
+  for (let y = volc.top; y < vBase; y++) {
+    const d = y - volc.top, hw = Math.round(3 + d * 0.72 + d * d * 0.007);
+    for (let x = volc.x - hw; x <= volc.x + hw; x++) {
+      const k = (x - volc.x) / hw;
+      let c = k < -0.05 ? '#6e5650' : '#523e3b';
+      if (Math.abs(k) < 0.12 && ((x + y) & 1)) c = '#5f4945';
+      for (const rv of [-0.62, -0.3, 0.35, 0.7]) if (Math.abs(k - rv) < 0.5 / hw) c = '#43322f';
+      px(b, c, x, y);
+    }
+  }
+  for (let x = volc.x - 2; x <= volc.x + 2; x++) volc.lava.push([x, volc.top]);
+  for (let x = volc.x - 1; x <= volc.x + 1; x++) volc.lava.push([x, volc.top + 1]);
+  for (let i = 0, x = volc.x - 1, y = volc.top + 2; i < (vBase - volc.top) * 0.45; i++) {
+    volc.lava.push([x, y]);
+    y++;
+    if (R() < 0.55) x--;
+  }
+
+  // nearer hills
+  const h1 = R() * 6.28, h2 = R() * 6.28;
+  for (let x = 0; x < W; x++) {
+    const y = Math.round(H * 0.625 - H * 0.022 * Math.sin(x * 0.043 + h1) - H * 0.014 * Math.sin(x * 0.12 + h2));
+    px(b, '#3f6c57', x, y, 1, H - y);
+    px(b, '#558a6c', x, y);
+  }
+
+  // jungle canopy: a back row and a front row of tree crowns
+  for (let x = -6; x < W + 10;) {
+    const r = 5 + Math.floor(R() * 5);
+    crown(b, x, Math.round(H * 0.675 + (R() - 0.5) * H * 0.05), r, '#22503a', '#2d6447', '#1a4130');
+    x += r + 1 + Math.floor(R() * 4);
+  }
+  px(b, '#1d4632', 0, Math.round(H * 0.7), W, H);
+  for (let x = -4; x < W + 10;) {
+    const r = 5 + Math.floor(R() * 6);
+    crown(b, x, Math.round(H * 0.735 + (R() - 0.5) * H * 0.04), r, '#2a6a3c', '#3e8a4a', '#215634');
+    x += r + 2 + Math.floor(R() * 5);
+  }
+  px(b, '#1f4f31', 0, Math.round(H * 0.76), W, H);
+  for (let i = 0; i < W * 0.5; i++) px(b, '#4f9c55', Math.floor(R() * W), Math.round(H * 0.66 + R() * H * 0.1));
+
+  // palm trees
+  const nP = 2 + Math.round(W / 70);
+  for (let i = 0; i < nP; i++) {
+    const x0 = Math.round((i + 0.2 + R() * 0.6) * W / nP);
+    palm(b, x0, groundY - 6, Math.round(H * (0.2 + R() * 0.13)), Math.round((R() - 0.5) * 16), R);
+  }
+
+  // grassy ground with a dirt trail for the dinosaurs
+  const gTop = groundY - 8;
+  px(b, '#4c7a2e', 0, gTop, W, H - gTop);
+  for (let x = 0; x < W; x++) {
+    px(b, '#66a03e', x, gTop);
+    if (R() < 0.55) px(b, '#5d9137', x, gTop - 1);
+    if (R() < 0.15) px(b, '#5d9137', x, gTop - 2);
+  }
+  for (let i = 0; i < W * (H - gTop) * 0.05; i++) px(b, R() < 0.5 ? '#416b27' : '#5a8c36', Math.floor(R() * W), gTop + 1 + Math.floor(R() * (H - gTop)));
+  for (let x = 0; x < W; x++) {
+    for (let y = groundY - 3; y <= groundY + 2; y++) {
+      if ((y === groundY - 3 || y === groundY + 2) && ((x + y) & 1)) continue;
+      px(b, R() < 0.06 ? '#6e5a32' : '#8b7443', x, y);
+    }
+  }
+
+  // foreground ferns (in front of the dinosaurs' feet)
+  const room = H - groundY;
+  for (let x = Math.floor(R() * 8) - 4; x < W + 8; x += 12 + Math.floor(R() * 22)) fern(f, x, H, Math.round(room * (0.45 + R() * 0.55)), R);
+  for (let x = 0; x < W; x++) if (R() < 0.4) px(f, '#22582b', x, H - 2 - Math.floor(R() * 4), 1, 4);
+  px(f, '#183f22', 0, H - 2, W, 2);
+
+  // sun and smoke-puff sprites
+  sunR = Math.max(5, Math.round(H * 0.05));
+  sunDay = makeSun(sunR, '#fffbe0', '#ffe066', '#ffb52e', '#ffe678');
+  sunWarm = makeSun(sunR, '#ffe0a0', '#ff9a3c', '#e8562a', '#ff8c3c');
+  discs = [];
+  for (let r = 1; r <= 6; r++) {
+    const c = mk(r * 2 + 1, r * 2 + 1), g = c.getContext('2d');
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      const d2 = x * x + y * y;
+      if (d2 <= r * r && (d2 < (r - 1) * (r - 1) || ((x + y) & 1))) px(g, x + y < 0 ? '#c9c3bd' : '#9c9590', x + r, y + r);
+    }
+    discs.push(c);
+  }
+}
+
+function resize() {
+  const rect = box.getBoundingClientRect();
+  const cw = Math.max(1, rect.width), ch = Math.max(1, rect.height);
+  const s = Math.max(2, Math.round(Math.min(ch / 190, cw / 120)));
+  const nW = Math.ceil(cw / s), nH = Math.ceil(ch / s);
+  if (nW === W && nH === H && s === S) return;
+  const sx = W ? nW / W : 1, sy = H ? nH / H : 1;
+  W = nW; H = nH; S = s;
+  cv.width = W; cv.height = H;
+  cv.style.width = W * S + 'px'; cv.style.height = H * S + 'px';
+  for (const st of stars) { st.x *= sx; st.y = Math.round(st.y * sy); }
+  sunX *= sx;
+  buildWorld();
+}
+
+// ---------- every frame ----------
+function update(dt) {
+  time += dt;
+  const v = speed();
+  if (state === 'night') {
+    tNight += dt;
+    let n = 0;
+    for (const st of stars) { st.x -= v * dt; if (st.x > -2) stars[n++] = st; }
+    stars.length = n;
+    if (!n) startDay();
+  } else {
+    sunX -= v * dt;
+    if (sunX <= sunEnd()) startNight(true);
+  }
+
+  for (const d of dinos) {
+    d.x += (d.dir * d.v * dt) / W;
+    const w = d.f[0].w / W;
+    if (d.dir > 0 && d.x > 1 + 4 / W) d.x = -w - (4 + Math.random() * 40) / W;
+    if (d.dir < 0 && d.x < -w - 4 / W) d.x = 1 + (4 + Math.random() * 40) / W;
+  }
+
+  const L = lighting();
+  for (const p of pteros) {
+    if (!p.on) {
+      if (L.light > 0.45 && (p.wait -= dt) <= 0) {
+        p.on = true; p.dir = Math.random() < 0.5 ? 1 : -1;
+        // fly below the app list when there's room, so they don't pass behind it
+        let lo = Math.max(H * 0.1, card.getBoundingClientRect().bottom / S + 3), hi = H * 0.42;
+        if (hi - lo < 8) lo = H * 0.1;
+        p.x = p.dir > 0 ? -20 : W + 2; p.y = lo + Math.random() * (hi - lo);
+        p.v = 9 + Math.random() * 6; p.ph = Math.random() * 6;
+      }
+    } else {
+      p.x += p.dir * p.v * dt;
+      if (p.x < -24 || p.x > W + 6) { p.on = false; p.wait = 3 + Math.random() * 10; }
+    }
+  }
+
+  if ((smokeT -= dt) <= 0) { smokeT = 1.3 + Math.random(); smoke.push({ x: volc.x + (Math.random() - 0.5) * 2, y: volc.top - 1, age: 0 }); }
+  for (const p of smoke) { p.age += dt; p.y -= 2.2 * dt; p.x -= 1.1 * dt; }
+  smoke = smoke.filter(p => p.age < 9);
+}
+
+function lighting() {
+  if (state === 'day') {
+    const p = clamp((sunStart() - sunX) / (sunStart() - sunEnd()), 0, 1);
+    const sy = sunY(p), hz = H * 0.62, h = (hz - sy) / (hz - H * 0.32); // how high the sun is above the treeline
+    return { light: 0.12 + 0.88 * smooth(clamp((h + 0.2) / 0.6, 0, 1)), warm: 1 - smooth(clamp((h + 0.05) / 0.5, 0, 1)), glowX: sunX, starA: 0, sy };
+  }
+  let maxX = -2;
+  for (const st of stars) if (st.x > maxX) maxX = st.x;
+  const after = clamp(1 - tNight / 6, 0, 1);               // sunset afterglow
+  const pre = clamp(1 - (maxX + 2) / speed() / 10, 0, 1);   // dawn glow as the last stars leave
+  const g = Math.max(after, pre);
+  return { light: 0.12 * g, warm: g, glowX: pre > after ? sunStart() : sunEnd(), starA: clamp(tNight / 6, 0, 1) * (1 - 0.6 * pre), sy: 0 };
+}
+// The sun starts just below the treeline on the right, arcs up, and sets on the left.
+// Its sideways speed is always the star speed.
+function sunY(p) {
+  const baseY = H * 0.64 + sunR, peakY = H * 0.32;
+  return baseY - (baseY - peakY) * Math.sin(Math.PI * p);
+}
+
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
+const NIGHT_TOP = [7, 9, 30], NIGHT_HOR = [28, 36, 84], DAY_TOP = [58, 136, 224], DAY_HOR = [170, 220, 250];
+const DAWN_TOP = [64, 52, 120], WARM = [255, 138, 72], Q = 9;
+let colW = new Float32Array(0);
+
+function drawSky(L) {
+  const d = skyImg.data, rows = Math.ceil(H * 0.75), sh = H * 0.68;
+  const top = [0, 1, 2].map(i => lerp(lerp(NIGHT_TOP[i], DAY_TOP[i], L.light), DAWN_TOP[i], L.warm * 0.5 * (1 - L.light)));
+  const hor = [0, 1, 2].map(i => lerp(NIGHT_HOR[i], DAY_HOR[i], L.light));
+  if (colW.length !== W) colW = new Float32Array(W);
+  const span = W * 0.45 + 30;
+  for (let x = 0; x < W; x++) { const k = (x - L.glowX) / span; colW[x] = 0.25 + 0.75 * Math.exp(-k * k); }
+  let o = 0;
+  for (let y = 0; y < rows; y++) {
+    const t = Math.min(1, y / sh), wy = L.warm * t * t * 0.92, br = (y & 3) * 4;
+    const r0 = lerp(top[0], hor[0], t), g0 = lerp(top[1], hor[1], t), b0 = lerp(top[2], hor[2], t);
+    for (let x = 0; x < W; x++, o += 4) {
+      const w = wy * colW[x], th = BAYER[br + (x & 3)];
+      let v = (r0 + (WARM[0] - r0) * w) / Q, f = Math.floor(v); d[o] = (v - f > th ? f + 1 : f) * Q;
+      v = (g0 + (WARM[1] - g0) * w) / Q; f = Math.floor(v); d[o + 1] = (v - f > th ? f + 1 : f) * Q;
+      v = (b0 + (WARM[2] - b0) * w) / Q; f = Math.floor(v); d[o + 2] = (v - f > th ? f + 1 : f) * Q;
+      d[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(skyImg, 0, 0, 0, 0, W, rows);
+}
+
+function drawStars(alpha) {
+  if (alpha <= 0) return;
+  for (const st of stars) {
+    let a = st.a * alpha;
+    if (st.tw) a *= 0.55 + 0.45 * Math.sin(time * st.tw + st.ph);
+    const x = Math.round(st.x), y = st.y;
+    ctx.fillStyle = st.c;
+    ctx.globalAlpha = a; ctx.fillRect(x, y, 1, 1);
+    if (st.big) { ctx.globalAlpha = a * 0.45; ctx.fillRect(x - 1, y, 1, 1); ctx.fillRect(x + 1, y, 1, 1); ctx.fillRect(x, y - 1, 1, 1); ctx.fillRect(x, y + 1, 1, 1); }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawSun(L) {
+  const o = sunR + 4, x = Math.round(sunX) - o, yy = Math.round(L.sy) - o;
+  ctx.drawImage(sunDay, x, yy);
+  if (L.warm > 0) { ctx.globalAlpha = L.warm; ctx.drawImage(sunWarm, x, yy); ctx.globalAlpha = 1; }
+}
+
+function drawLand(L) {
+  const g = lctx;
+  g.clearRect(0, 0, W, H);
+  g.drawImage(back, 0, 0);
+  for (const p of smoke) {
+    const r = Math.min(6, 1 + Math.floor(p.age * 0.6));
+    g.globalAlpha = 0.55 * (1 - p.age / 9);
+    g.drawImage(discs[r - 1], Math.round(p.x) - r, Math.round(p.y) - r);
+  }
+  g.globalAlpha = 1;
+  for (const p of pteros) if (p.on) {
+    const fr = PTERO[Math.floor(time * 3.5 + p.ph) % 2];
+    g.drawImage(p.dir > 0 ? fr.r : fr.l, Math.round(p.x), Math.round(p.y + Math.sin(time * 1.3 + p.ph) * 2));
+  }
+  for (const d of dinos) {
+    const fr = d.f[Math.floor(time / d.step) % 2];
+    g.drawImage(d.dir > 0 ? fr.r : fr.l, Math.round(d.x * W), groundY + d.dy - fr.h);
+  }
+  g.drawImage(front, 0, 0);
+
+  // light the scene: dark blue at night, orange at sunrise and sunset
+  g.globalCompositeOperation = 'source-atop';
+  const dark = 1 - L.light;
+  if (dark > 0.01) { g.fillStyle = `rgba(14,20,54,${(0.74 * dark).toFixed(3)})`; g.fillRect(0, 0, W, H); }
+  if (L.warm > 0.01) { g.fillStyle = `rgba(255,118,56,${(0.17 * L.warm).toFixed(3)})`; g.fillRect(0, 0, W, H); }
+  g.globalCompositeOperation = 'source-over';
+
+  // glowing lava stays bright at night
+  const LAVA = ['#ff4a1c', '#ff7a26', '#ffb43a', '#ffe066'];
+  volc.lava.forEach(([x, y], i) => {
+    const k = (Math.sin(time * 2.2 + i * 1.7) + 1) / 2 + (i < 8 ? 1.2 : 0);
+    px(g, LAVA[Math.min(3, Math.floor(k * 1.6))], x, y);
+  });
+  if (dark > 0.3) {
+    g.globalAlpha = 0.25 * dark;
+    px(g, '#ff7a26', volc.x - 3, volc.top - 2, 7, 1);
+    px(g, '#ff7a26', volc.x - 2, volc.top - 3, 5, 1);
+    g.globalAlpha = 1;
+  }
+  ctx.drawImage(land, 0, 0);
+}
+
+let last = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!last) last = now;
+  if (now - last < 1000 / 40) return; // about 30 frames a second is plenty for a slow scene
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  resize();
+  update(dt);
+  const L = lighting();
+  drawSky(L);
+  drawStars(L.starA);
+  if (state === 'day') drawSun(L);
+  drawLand(L);
+}
+
+resize();
+startNight(false);
+window.addEventListener('resize', resize);
+requestAnimationFrame(frame);
+})();
+</script>
 </body>
 </html>
