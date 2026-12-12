@@ -9,8 +9,9 @@
 1. Pick an egg and tap **A** to hatch it.
 2. Eat creatures with a **green outline** to grow. **Yellow** means an even match. **Red** means run!
 3. Hit tougher creatures with your special ability to knock them out, then eat them.
-4. Grow through five stages (Hatchling → Juvenile → Subadult → Adult → Alpha) to break through the gates into new areas.
-5. As an Alpha, defeat and eat the **T-Rex** in the volcano or the **Titanoboa** in the swamp to win. Beat both for the secret ending and golden eggs.
+4. Grow through seven stages (Hatchling → Juvenile → Subadult → Adult → Alpha → Titan → Apex) to break through the gates into new areas.
+5. As an Alpha, defeat and eat the **T-Rex** in the volcano or the **Titanoboa** in the swamp to win. Beat both to unlock **golden eggs**.
+6. Keep growing into a Titan and an Apex to reach the southern lands and their two new giants: the **Mosasaurus** in the lagoon and the **Quetzalcoatlus** on the sky roost. Beat all four bosses for the true ending and **diamond eggs**.
 
 ## The dinos
 
@@ -34,11 +35,12 @@
 ## Features
 
 - 4 playable dinosaurs, each with a growth path whose look changes at every stage
-- 4 zones (Nesting Grounds, Fern Jungle, Misty Swamp, Volcanic Badlands) plus 2 boss lairs
+- 8 zones (Nesting Grounds, Fern Jungle, Misty Swamp, Volcanic Badlands, Red Rock Canyon, Sunny Shores, Sauropod Valley, Frosty Peaks) plus 4 boss lairs
 - 7 power-up orbs: Speed, Shield, Prey Magnet, 2x Growth, Camouflage, Mighty Roar and Heal
-- 20+ prehistoric creatures, each with a real fact in the **Dino-Dex**
-- Two multi-phase boss fights
-- **3 save slots** labeled with arcade-style initials. Each player gets their own dino, Dino-Dex and golden eggs, and the game autosaves as you play
+- 39 prehistoric creatures plus the 4 bosses, each with a real fact in the **Dino-Dex** (43 entries)
+- Four multi-phase boss fights: T-Rex, Titanoboa, Mosasaurus and Quetzalcoatlus
+- Unlockable egg skins: **gold** (beat the T-Rex and the Titanoboa) and **diamond** (beat all four bosses). Pick a skin with up/down on the egg screen
+- **3 save slots** labeled with arcade-style initials. Each player gets their own dino, Dino-Dex and unlocked skins, and the game autosaves as you play
 - **Erase Save** (one player, from that player's save menu) and **Erase All Saves** (title screen) for a fresh start. Both ask to confirm first
 - Chiptune music with SNES-style echo
 
