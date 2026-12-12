@@ -2,6 +2,8 @@
 
 *A TheBros game.* An SNES-style pixel-art dinosaur adventure that runs in any web browser. Everything (art, music and sound effects) is generated in code, so the whole game is one file: `hatchling.html`. The repo's home page (`index.html`) links to every app here.
 
+**Also in this repo:** [Dino Clicker](https://teachertested.github.io/TheBros/dino-clicker.html) (`dino-clicker.html`). Click a giant T-Rex for points and hire 7 kinds of dino helpers that click it for you. It has golden eggs, prizes for your T-Rex, and auto-save.
+
 ## How to play
 
 1. Pick an egg and tap **A** to hatch it.

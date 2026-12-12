@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#b6e3ff">
+<title>Dino Clicker</title>
+<style>
+  :root {
+    --sky: #b6e3ff;
+    --ink: #18324a;
+    --deep: #2a6ea6;
+    --panel: #fff9ec;
+    --edge: #bfe0f4;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+    color: var(--ink); background: var(--sky); overflow: hidden;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  }
+  button { font: inherit; color: inherit; }
+  #app { display: flex; height: 100vh; height: 100dvh; }
+
+  /* ---------- play area ---------- */
+  #play { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--sky); }
+  #rays, #fx { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #fx { pointer-events: none; z-index: 6; overflow: hidden; }
+  #home {
+    position: absolute; left: 12px; top: 12px; z-index: 8; padding: 6px 12px; border-radius: 999px;
+    background: rgba(255,255,255,.75); color: var(--deep); font-weight: 800; font-size: .9rem; text-decoration: none;
+  }
+  #home:hover, #home:focus-visible { background: #fff; }
+
+  #hud { position: absolute; left: 0; right: 0; top: 0; z-index: 5; text-align: center; padding: 14px 80px 0; pointer-events: none; }
+  #score {
+    font-size: clamp(2.6rem, 7vw, 4.6rem); font-weight: 900; line-height: 1; color: #fff;
+    text-shadow: 0 3px 0 #3a86c2, 0 6px 0 #2a6ea6, 0 10px 18px rgba(20,60,100,.25);
+    font-variant-numeric: tabular-nums;
+  }
+  #label { font-weight: 900; letter-spacing: .2em; font-size: .95rem; color: var(--deep); margin-top: 6px; }
+  #rates { font-weight: 700; font-size: 1rem; color: #21557f; margin-top: 2px; }
+  #next {
+    display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; padding: 4px 12px;
+    border-radius: 999px; background: rgba(255,255,255,.72); font-size: .85rem; font-weight: 700;
+  }
+  #next .bar { width: 90px; height: 8px; border-radius: 99px; background: #d6ecfa; overflow: hidden; flex: none; }
+  #next .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ffb238, #ff7a59); border-radius: 99px; }
+
+  #stage { position: absolute; transform: translate(-50%, -50%); z-index: 2; }
+  .ring { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+  .helper {
+    position: absolute; left: 0; top: 0; width: var(--hs); height: var(--hs);
+    margin: calc(var(--hs) / -2) 0 0 calc(var(--hs) / -2);
+    transform: rotate(calc(var(--a) + var(--rot, 0deg))) translate(var(--r)) rotate(calc((var(--a) + var(--rot, 0deg)) * -1));
+  }
+  .helper .hop { width: 100%; height: 100%; }
+  .helper svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 3px 0 rgba(30,80,120,.18)); }
+  .helper.pop .hop { animation: popIn .55s cubic-bezier(.2, 1.6, .4, 1); }
+  @keyframes popIn { from { transform: scale(0); } to { transform: scale(1); } }
+
+  #rex {
+    position: absolute; left: 50%; top: 50%; width: 54%; transform: translate(-50%, -54%);
+    padding: 0; border: 0; background: none; cursor: pointer; z-index: 3; outline: none;
+  }
+  #rex:focus-visible { outline: 4px dashed #fff; outline-offset: 8px; border-radius: 20px; }
+  #rexSvg { display: block; width: 100%; height: auto; overflow: visible; transform-origin: 50% 96%; }
+
+  #hint {
+    position: absolute; left: 50%; bottom: 3%; transform: translateX(-50%); z-index: 4; pointer-events: none;
+    background: #fff; color: var(--deep); font-weight: 900; font-size: 1.1rem; padding: 8px 16px; border-radius: 999px;
+    box-shadow: 0 4px 0 rgba(42,110,166,.25); white-space: nowrap; animation: bob 1.1s ease-in-out infinite alternate;
+  }
+  #hint[hidden] { display: none; }
+  @keyframes bob { to { transform: translate(-50%, -8px); } }
+
+  .float {
+    position: absolute; transform: translate(-50%, -50%); font-weight: 900; font-size: 1.6rem; color: #fff; white-space: nowrap;
+    text-shadow: 0 2px 0 #2a6ea6, 0 0 6px rgba(42,110,166,.4); animation: floatUp 1s ease-out forwards;
+  }
+  .float.auto { font-size: 1.05rem; color: #f3fbff; animation-duration: 1.4s; }
+  .float.gold { font-size: 2rem; color: #fff3a0; text-shadow: 0 2px 0 #b37400, 0 0 10px rgba(255,190,0,.7); animation-duration: 1.8s; }
+  @keyframes floatUp {
+    0% { opacity: 0; transform: translate(-50%, -30%) scale(.7); }
+    15% { opacity: 1; transform: translate(-50%, -60%) scale(1.1); }
+    100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), -260%) scale(1); }
+  }
+  .spark { position: absolute; font-size: 22px; line-height: 1; color: #ffd84a; transform: translate(-50%, -50%); text-shadow: 0 0 6px #fff3a0; animation: spark .8s ease-out forwards; }
+  @keyframes spark { to { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(.3); opacity: 0; } }
+
+  #egg {
+    position: absolute; left: 0; top: 0; width: 64px; height: 76px; padding: 0; border: 0; background: none;
+    cursor: pointer; z-index: 7; animation: glow .9s ease-in-out infinite alternate;
+  }
+  #egg[hidden] { display: none; }
+  #egg svg { width: 100%; height: 100%; display: block; }
+  @keyframes glow {
+    from { filter: drop-shadow(0 0 6px rgba(255,215,0,.8)); }
+    to { filter: drop-shadow(0 0 20px rgba(255,240,140,1)); }
+  }
+
+  #toast {
+    position: absolute; left: 50%; bottom: 18px; z-index: 9; transform: translate(-50%, calc(100% + 40px));
+    width: max-content; max-width: 90%; padding: 10px 18px; text-align: center; font-weight: 800;
+    background: #fff; border: 4px solid #ffb238; border-radius: 18px; box-shadow: 0 6px 0 rgba(0,0,0,.08);
+    transition: transform .4s cubic-bezier(.2, 1.4, .4, 1); pointer-events: none;
+  }
+  #toast.show { transform: translate(-50%, 0); }
+
+  /* ---------- upgrade menu ---------- */
+  #shop { width: 350px; flex: none; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-left: 6px solid var(--deep); z-index: 10; }
+  #shop header { padding: 14px 16px 10px; border-bottom: 3px dashed #e5d9bd; }
+  #shop h2 { margin: 0; font-size: 1.6rem; font-weight: 900; color: var(--deep); }
+  #shop header p { margin: 2px 0 0; font-size: .9rem; font-weight: 700; color: #7a6a48; }
+  #list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    position: relative; display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; align-items: center; flex: none;
+    width: 100%; padding: 10px 12px 14px; text-align: left; cursor: pointer; overflow: hidden;
+    background: #fff; border: 3px solid var(--edge); border-radius: 16px; box-shadow: 0 4px 0 var(--edge);
+    transition: transform .08s, box-shadow .08s, opacity .2s, filter .2s;
+  }
+  .card:hover { transform: translateY(-2px); box-shadow: 0 6px 0 var(--edge); }
+  .card:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--edge); }
+  .card:focus-visible { outline: 3px dashed var(--deep); outline-offset: 2px; }
+  .card.cant { opacity: .55; filter: grayscale(.75); cursor: not-allowed; }
+  .card.cant:hover, .card.cant:active { transform: none; box-shadow: 0 4px 0 var(--edge); }
+  .card .icon svg { width: 52px; height: 52px; display: block; }
+  .card .name { display: block; font-weight: 900; font-size: 1.05rem; }
+  .card .desc { display: block; font-size: .78rem; color: #4b6274; line-height: 1.25; margin: 1px 0 4px; }
+  .card .meta { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: .78rem; font-weight: 800; }
+  .card .cost { background: #fff1c7; color: #8a5a00; border-radius: 99px; padding: 1px 8px; }
+  .card .rate { color: #2f7d32; padding: 1px 0; }
+  .card .owned { text-align: center; min-width: 38px; }
+  .card .owned b { display: block; font-size: 1.6rem; line-height: 1; color: var(--deep); }
+  .card .owned small { font-size: .62rem; font-weight: 800; color: #7b8c99; text-transform: uppercase; letter-spacing: .05em; }
+  .card .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: #e8f4fb; }
+  .card .bar i { display: block; height: 100%; width: 0; background: #7cc96b; }
+  .card.flash { animation: flash .4s; }
+  @keyframes flash { from { background: #e3ffd2; } to { background: #fff; } }
+  .card.shake { animation: shake .3s; }
+  @keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+
+  #shop footer { padding: 10px 12px 12px; border-top: 3px dashed #e5d9bd; display: flex; flex-wrap: wrap; gap: 8px; }
+  #shop footer button { flex: 1; padding: 9px 10px; border-radius: 12px; border: 3px solid var(--edge); background: #fff; font-weight: 800; cursor: pointer; }
+  #shop footer button:hover { background: #f2f9ff; }
+  #shop footer button.danger { border-color: #f3c2b8; color: #b23a22; }
+  #shop footer button.danger:hover { background: #fff3f0; }
+  #stats { width: 100%; text-align: center; font-size: .78rem; font-weight: 700; color: #7a6a48; }
+
+  /* ---------- "start over" check ---------- */
+  #modal { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15,40,70,.45); }
+  #modal[hidden] { display: none; }
+  #modal .box { max-width: 360px; padding: 22px; text-align: center; background: #fff; border-radius: 20px; box-shadow: 0 10px 0 rgba(0,0,0,.12); }
+  #modal h3 { margin: 0 0 6px; font-size: 1.5rem; color: #b23a22; }
+  #modal p { margin: 0 0 16px; font-weight: 700; color: #4b6274; }
+  #modal .row { display: flex; gap: 10px; }
+  #modal button { flex: 1; padding: 10px; border-radius: 12px; font-weight: 900; cursor: pointer; border: 3px solid var(--edge); background: #fff; }
+  #modal button.danger { background: #e2553a; border-color: #b23a22; color: #fff; }
+
+  /* ---------- shorter screens: smaller cards so all 7 upgrades fit ---------- */
+  @media (max-height: 940px) {
+    .card .desc { display: none; }
+    .card { grid-template-columns: 44px 1fr auto; padding: 8px 12px 12px; }
+    .card .icon svg { width: 44px; height: 44px; }
+    #list { gap: 8px; }
+  }
+
+  /* ---------- tablets (portrait) and phones: menu moves under the T-rex ---------- */
+  @media (max-width: 760px), (orientation: portrait) and (max-width: 1100px) {
+    #app { flex-direction: column; }
+    #play { flex: none; height: 58%; }
+    #shop { width: auto; flex: 1; border-left: 0; border-top: 6px solid var(--deep); }
+    #shop header { padding: 8px 14px 6px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+    #shop h2 { font-size: 1.3rem; }
+    #shop header p { margin: 0; font-size: .82rem; }
+    #list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); grid-auto-rows: max-content; align-content: start; gap: 8px; padding: 8px; }
+    .card { grid-template-columns: 44px 1fr auto; padding: 8px 10px 12px; }
+    .card .icon svg { width: 44px; height: 44px; }
+    #shop footer { padding: 8px; }
+    #hud { padding: 10px 70px 0; }
+    #score { font-size: clamp(2.2rem, 10vw, 3.6rem); }
+    #label { font-size: .8rem; margin-top: 4px; }
+    #rates { font-size: .9rem; }
+    #next { font-size: .78rem; margin-top: 4px; }
+  }
+  @media (max-width: 480px) {
+    #play { height: 54%; }
+    .card .desc, #stats { display: none; }
+    #hud { padding: 46px 10px 0; }
+    #shop footer button { padding: 7px 8px; font-size: .9rem; }
+  }
+  @media (max-height: 560px) and (orientation: landscape) {
+    #next { display: none; }
+    #hud { padding-top: 8px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <main id="play">
+    <canvas id="rays" aria-hidden="true"></canvas>
+    <a id="home" href="index.html">&larr; TheBros</a>
+
+    <div id="hud">
+      <div id="score">0</div>
+      <div id="label">POINTS</div>
+      <div id="rates">0 per second &middot; 1 per click</div>
+      <div id="next"><span id="nextText">Next prize</span><span class="bar"><i></i></span></div>
+    </div>
+
+    <div id="stage">
+      <div class="ring" id="ring2"></div>
+      <div class="ring" id="ring1"></div>
+      <button id="rex" type="button" aria-label="Click the T-rex to earn points">
+        <svg id="rexSvg" viewBox="0 -60 400 440" aria-hidden="true">
+          <defs>
+            <g id="rbody">
+              <path d="M18 150 C60 175 110 185 150 180 C185 150 235 140 262 150 C290 160 305 185 305 215 C305 265 270 300 220 302 C180 304 150 290 130 260 C105 225 60 190 18 150 Z"/>
+              <ellipse cx="272" cy="145" rx="34" ry="50" transform="rotate(25 272 145)"/>
+              <path d="M252 110 C250 70 285 48 325 50 C365 52 392 72 392 100 C392 128 375 150 340 155 C300 160 262 152 252 110 Z"/>
+            </g>
+            <g id="rleg">
+              <ellipse cx="205" cy="255" rx="48" ry="56" transform="rotate(-15 205 255)"/>
+              <path d="M196 285 C204 318 214 338 220 352 L252 350 C244 328 238 304 242 278 Z"/>
+              <path d="M205 352 C205 340 232 337 268 344 C288 348 292 370 270 370 L210 370 C199 370 199 360 205 352 Z"/>
+            </g>
+            <g id="rfarleg">
+              <path d="M140 280 C146 312 149 334 151 350 L181 348 C176 324 176 300 182 282 Z"/>
+              <path d="M134 352 C134 340 160 338 194 345 C210 349 212 370 192 370 L140 370 C129 370 128 360 134 352 Z"/>
+            </g>
+            <g id="rarm">
+              <ellipse cx="300" cy="222" rx="17" ry="9" transform="rotate(35 300 222)"/>
+              <ellipse cx="316" cy="238" rx="14" ry="7.5" transform="rotate(-20 316 238)"/>
+            </g>
+            <clipPath id="rclip">
+              <path d="M18 150 C60 175 110 185 150 180 C185 150 235 140 262 150 C290 160 305 185 305 215 C305 265 270 300 220 302 C180 304 150 290 130 260 C105 225 60 190 18 150 Z"/>
+              <ellipse cx="272" cy="145" rx="34" ry="50" transform="rotate(25 272 145)"/>
+              <path d="M252 110 C250 70 285 48 325 50 C365 52 392 72 392 100 C392 128 375 150 340 155 C300 160 262 152 252 110 Z"/>
+            </clipPath>
+          </defs>
+
+          <!-- shadow -->
+          <ellipse cx="210" cy="372" rx="125" ry="12" fill="rgba(20,70,110,.16)"/>
+
+          <!-- far leg and far arm (darker, behind the body) -->
+          <use href="#rfarleg" fill="#23502a" stroke="#23502a" stroke-width="12" stroke-linejoin="round"/>
+          <use href="#rfarleg" fill="#3f9440"/>
+          <g transform="translate(-12 16)">
+            <use href="#rarm" fill="#23502a" stroke="#23502a" stroke-width="10" stroke-linejoin="round"/>
+            <use href="#rarm" fill="#3f9440"/>
+          </g>
+
+          <!-- body, neck and head -->
+          <use href="#rbody" fill="#23502a" stroke="#23502a" stroke-width="12" stroke-linejoin="round"/>
+          <use href="#rbody" fill="#5cbf4f"/>
+          <g clip-path="url(#rclip)">
+            <ellipse cx="262" cy="240" rx="40" ry="66" transform="rotate(-28 262 240)" fill="#d8f0a4"/>
+            <path d="M232 206 q20 -6 40 -22 M224 232 q28 -6 56 -28 M224 258 q30 -4 62 -30 M234 283 q26 -4 48 -24" fill="none" stroke="#bcdf88" stroke-width="4" stroke-linecap="round"/>
+            <g fill="#47a640">
+              <ellipse cx="70" cy="170" rx="7" ry="5"/>
+              <ellipse cx="108" cy="186" rx="10" ry="6"/>
+              <ellipse cx="152" cy="190" rx="13" ry="8"/>
+              <ellipse cx="196" cy="168" rx="13" ry="9"/>
+              <ellipse cx="236" cy="158" rx="10" ry="7"/>
+              <ellipse cx="290" cy="62" rx="9" ry="5"/>
+              <ellipse cx="270" cy="80" rx="6" ry="4"/>
+            </g>
+          </g>
+
+          <!-- near leg -->
+          <use href="#rleg" fill="#23502a" stroke="#23502a" stroke-width="12" stroke-linejoin="round"/>
+          <use href="#rleg" fill="#5cbf4f"/>
+          <path d="M272 352 l17 2 l-14 8 Z M276 362 l15 4 l-15 4 Z" fill="#fffbea" stroke="#23502a" stroke-width="3" stroke-linejoin="round"/>
+
+          <!-- near arm -->
+          <use href="#rarm" fill="#23502a" stroke="#23502a" stroke-width="10" stroke-linejoin="round"/>
+          <use href="#rarm" fill="#5cbf4f"/>
+          <path d="M326 236 l9 -3 l-5 7 Z M325 244 l9 1 l-7 5 Z" fill="#fffbea" stroke="#23502a" stroke-width="2.5" stroke-linejoin="round"/>
+
+          <!-- face -->
+          <ellipse cx="345" cy="114" rx="11" ry="6" fill="#ff8fa3" opacity=".5"/>
+          <path d="M314 133 l9 1 l-5 9 Z M330 136 l9 0 l-4 9 Z M346 136 l9 -1 l-3 9 Z M361 133 l8 -2 l-2 9 Z" fill="#fffdf0" stroke="#23502a" stroke-width="2" stroke-linejoin="round"/>
+          <path d="M292 118 Q294 128 304 129 C326 140 362 137 386 120" fill="none" stroke="#23502a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <ellipse cx="377" cy="84" rx="4.5" ry="3" transform="rotate(-20 377 84)" fill="#23502a"/>
+          <ellipse cx="322" cy="88" rx="15" ry="17" fill="#fff" stroke="#23502a" stroke-width="4"/>
+          <circle cx="326" cy="91" r="8" fill="#1d1d1d"/>
+          <circle cx="329" cy="87" r="3" fill="#fff"/>
+          <path d="M302 66 Q320 58 340 66" fill="none" stroke="#23502a" stroke-width="6" stroke-linecap="round"/>
+
+          <!-- prizes -->
+          <g id="accHat" style="display:none">
+            <path d="M282 62 L340 52 L304 -18 Z" fill="#ff5fa2" stroke="#23502a" stroke-width="4" stroke-linejoin="round"/>
+            <path d="M293 40 L327 34 M298 18 L318 14" stroke="#ffe066" stroke-width="7" stroke-linecap="round"/>
+            <circle cx="304" cy="-20" r="10" fill="#ffd84a" stroke="#23502a" stroke-width="4"/>
+          </g>
+          <g id="accCrown" style="display:none">
+            <path d="M282 62 L284 18 L301 40 L313 6 L326 38 L344 14 L342 54 Z" fill="#ffd23f" stroke="#8a5a00" stroke-width="4" stroke-linejoin="round"/>
+            <path d="M284 52 L342 44" stroke="#e8a400" stroke-width="5"/>
+            <circle cx="313" cy="8" r="5" fill="#ff4d6d" stroke="#8a5a00" stroke-width="2"/>
+            <circle cx="296" cy="48" r="4.5" fill="#4dc3ff"/>
+            <circle cx="313" cy="46" r="4.5" fill="#ff4d6d"/>
+            <circle cx="330" cy="44" r="4.5" fill="#4dc3ff"/>
+          </g>
+          <g id="accShades" style="display:none">
+            <path d="M302 86 L258 82" stroke="#1d1d2b" stroke-width="6" stroke-linecap="round"/>
+            <rect x="299" y="72" width="48" height="30" rx="11" fill="#1d1d2b" stroke="#23502a" stroke-width="3"/>
+            <path d="M309 80 L319 80 M307 87 L313 87" stroke="#fff" stroke-width="3.5" stroke-linecap="round" opacity=".7"/>
+          </g>
+        </svg>
+      </button>
+      <div id="hint" hidden>&#x1F446; Click the T-rex!</div>
+    </div>
+
+    <button id="egg" type="button" aria-label="Golden egg! Click it for bonus points" hidden>
+      <svg viewBox="0 0 60 72" aria-hidden="true">
+        <defs>
+          <radialGradient id="gold" cx="38%" cy="30%" r="75%">
+            <stop offset="0" stop-color="#fff9c4"/>
+            <stop offset=".45" stop-color="#ffd23f"/>
+            <stop offset="1" stop-color="#e09200"/>
+          </radialGradient>
+        </defs>
+        <path d="M30 3 C46 3 57 32 57 46 C57 62 45 70 30 70 C15 70 3 62 3 46 C3 32 14 3 30 3 Z" fill="url(#gold)" stroke="#b37400" stroke-width="3"/>
+        <path d="M8 48 l6 -6 l6 6 l6 -6 l6 6 l6 -6 l6 6 l6 -6 l4 4" fill="none" stroke="#e8a400" stroke-width="3" stroke-linejoin="round"/>
+        <ellipse cx="21" cy="25" rx="5" ry="9" transform="rotate(20 21 25)" fill="#fff" opacity=".65"/>
+      </svg>
+    </button>
+
+    <div id="fx"></div>
+    <div id="toast" role="status" aria-live="polite"></div>
+  </main>
+
+  <aside id="shop" aria-label="Upgrades">
+    <header>
+      <h2>Upgrades</h2>
+      <p>Each helper auto-clicks the T-rex for you!</p>
+    </header>
+    <div id="list"></div>
+    <footer>
+      <button id="mute" type="button">&#x1F50A; Sound: On</button>
+      <button id="reset" type="button" class="danger">&#x21BA; Start over</button>
+      <div id="stats"></div>
+    </footer>
+  </aside>
+</div>
+
+<div id="modal" hidden>
+  <div class="box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h3 id="modalTitle">Start over?</h3>
+    <p>This erases all your points, upgrades and prizes. You can't undo it.</p>
+    <div class="row">
+      <button id="keep" type="button">Keep playing</button>
+      <button id="wipe" type="button" class="danger">Yes, start over</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* Dino Clicker: a TheBros game. One file; all art and sound are made in code. */
+(() => {
+'use strict';
+
+// ---------- game settings ----------
+const PRICE_GROWTH = 1.15;   // each one you buy makes the next one 15% more expensive
+const MAX_SHOWN = 8;         // most helpers of one kind drawn around the T-rex
+const SAVE_KEY = 'dinoClicker.save.v1';
+
+const OUT = 'stroke="#2b3a2e" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"';
+const ICONS = {
+  raptor: `<svg viewBox="0 0 64 64" aria-hidden="true">
+    <path d="M28 40 L26 53 L31 54 M36 40 L39 52 L44 53" fill="none" stroke="#c35f1e" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g ${OUT}>
+      <path d="M4 22 Q12 34 22 39 L20 30 Q12 28 4 22 Z" fill="#f08a3c"/>
+      <ellipse cx="30" cy="34" rx="13" ry="8.5" transform="rotate(-12 30 34)" fill="#f08a3c"/>
+      <path d="M38 31 Q41 20 47 16 L57 17 Q61 20 58 24 L49 25 Q46 30 43 36 Z" fill="#f08a3c"/>
+      <path d="M41 34 L47 38" fill="none"/>
+    </g>
+    <path d="M24 29 l3 5 M30 27 l3 5 M36 27 l2 4" stroke="#c35f1e" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="51" cy="19.5" r="1.8" fill="#2b3a2e"/></svg>`,
+  ptero: `<svg viewBox="0 0 64 64" aria-hidden="true"><g ${OUT}>
+      <path d="M22 34 L10 6 L38 31 Z" fill="#7d55c7"/>
+      <path d="M19 37 L7 41 M27 40 L25 47 M31 40 L31 47" fill="none"/>
+      <ellipse cx="29" cy="36" rx="11" ry="5" fill="#a37ee0"/>
+      <path d="M26 35 L40 4 L44 33 Z" fill="#a37ee0"/>
+      <path d="M38 34 L61 31 L41 39 Z" fill="#f2b33d"/>
+      <path d="M39 31 L30 23 L43 30 Z" fill="#7d55c7"/>
+      <path d="M37 32 Q42 27 45 33 Q43 38 38 38 Z" fill="#a37ee0"/>
+    </g><circle cx="41.5" cy="32.8" r="1.6" fill="#2b3a2e"/></svg>`,
+  trike: `<svg viewBox="0 0 64 64" aria-hidden="true"><g ${OUT}>
+      <path d="M14 42 h6 v13 h-6 Z M32 42 h6 v13 h-6 Z" fill="#3b88b8"/>
+      <path d="M14 36 Q5 37 2 44 Q10 45 15 42 Z" fill="#4fa6d9"/>
+      <ellipse cx="28" cy="37" rx="17" ry="11" fill="#4fa6d9"/>
+      <circle cx="44" cy="30" r="11" fill="#f2b33d"/>
+      <path d="M41 31 Q50 27 60 35 Q57 44 46 44 Q39 40 41 31 Z" fill="#4fa6d9"/>
+      <path d="M47 30 L52 16 L51 31 Z M43 30.5 L46 17 L47 30 Z M57 34 L62 29 L59.5 36.5 Z" fill="#fff4dc"/>
+    </g><circle cx="51" cy="34.5" r="1.7" fill="#2b3a2e"/></svg>`,
+  stego: `<svg viewBox="0 0 64 64" aria-hidden="true"><g ${OUT}>
+      <path d="M16 42 h6 v13 h-6 Z M38 42 h6 v13 h-6 Z" fill="#6f9e2f"/>
+      <path d="M17 31 L20 18 L25 29 Z M25 28 L30 12 L35 27 Z M34 27 L39 14 L43 29 Z M42 30 L47 21 L49 33 Z" fill="#f28c38"/>
+      <path d="M8 40 L1 33 L11 38 Z M8 43 L1 48 L11 45 Z" fill="#fff4dc"/>
+      <path d="M4 42 Q16 24 34 25 Q50 26 56 38 Q60 44 54 46 Q30 50 4 42 Z" fill="#9ccc3c"/>
+      <ellipse cx="57" cy="42" rx="5.5" ry="3.8" fill="#9ccc3c"/>
+    </g><circle cx="58.5" cy="41" r="1.3" fill="#2b3a2e"/></svg>`,
+  brachio: `<svg viewBox="0 0 64 64" aria-hidden="true"><g ${OUT}>
+      <path d="M14 44 h5 v13 h-5 Z M32 44 h5 v13 h-5 Z" fill="#c9679a"/>
+      <path d="M12 40 Q4 44 1 54 Q9 49 15 46 Z" fill="#e48bb5"/>
+      <path d="M33 40 Q41 22 45 9 L51 10 Q47 26 42 44 Z" fill="#e48bb5"/>
+      <ellipse cx="26" cy="42" rx="16" ry="9.5" fill="#e48bb5"/>
+      <ellipse cx="52" cy="9.5" rx="7.5" ry="4.8" fill="#e48bb5"/>
+    </g><circle cx="54" cy="8.5" r="1.4" fill="#2b3a2e"/></svg>`,
+  volcano: `<svg viewBox="0 0 64 64" aria-hidden="true">
+      <g fill="#d9d3cd" stroke="#8d8680" stroke-width="2"><circle cx="27" cy="13" r="5"/><circle cx="36" cy="8" r="6"/><circle cx="44" cy="13" r="4"/></g>
+      <path d="M4 58 L23 22 L41 22 L60 58 Z" fill="#8b5a3c"/>
+      <path d="M33 22 L41 22 L60 58 L38 58 Z" fill="#6e4530"/>
+      <path d="M4 58 L23 22 L41 22 L60 58 Z" fill="none" ${OUT}/>
+      <path d="M23 22 Q32 16 41 22 L38 31 Q35 26 32 34 Q29 27 26 31 Z" fill="#ff5a1f" ${OUT}/>
+      <circle cx="17" cy="17" r="2.4" fill="#ffb43a"/><circle cx="48" cy="20" r="2.1" fill="#ffb43a"/><circle cx="14" cy="27" r="1.6" fill="#ff7a26"/></svg>`,
+  time: `<svg viewBox="0 0 64 64" aria-hidden="true">
+      <circle cx="32" cy="32" r="27" fill="#2e2070" stroke="#2b3a2e" stroke-width="2.5"/>
+      <circle cx="32" cy="32" r="22.5" fill="none" stroke="#7fe0ff" stroke-width="3" stroke-dasharray="6 4"/>
+      <circle cx="32" cy="32" r="16" fill="#7356e0"/>
+      <path d="M32 18.5 A13.5 13.5 0 0 1 45.5 32 M32 45.5 A13.5 13.5 0 0 1 18.5 32" fill="none" stroke="#c5b6ff" stroke-width="2.5" stroke-linecap="round"/>
+      <circle cx="32" cy="32" r="9.5" fill="#fffdf2" stroke="#2b3a2e" stroke-width="2"/>
+      <path d="M32 32 V25.5 M32 32 L36.5 34.5" stroke="#2b3a2e" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M9 3 l2 5 l5 2 l-5 2 l-2 5 l-2 -5 l-5 -2 l5 -2 Z M55 46 l1.5 3.5 l3.5 1.5 l-3.5 1.5 l-1.5 3.5 l-1.5 -3.5 l-3.5 -1.5 l3.5 -1.5 Z" fill="#ffe066"/></svg>`,
+};
+
+const UPGRADES = [
+  { id: 'raptor',  name: 'Baby Raptor',      cost: 15,     pps: 0.5,  desc: 'Tiny but speedy. Nibbles the T-rex for points.' },
+  { id: 'ptero',   name: 'Pterodactyl',      cost: 100,    pps: 3,    desc: 'Swoops down from the sky to tap the T-rex.' },
+  { id: 'trike',   name: 'Triceratops',      cost: 300,    pps: 10,   desc: 'Bonks the T-rex with all three horns.' },
+  { id: 'stego',   name: 'Stegosaurus',      cost: 1200,   pps: 40,   desc: 'Thwacks away with its spiky tail.' },
+  { id: 'brachio', name: 'Brachiosaurus',    cost: 5000,   pps: 150,  desc: 'Taps from way up high with its long neck.' },
+  { id: 'volcano', name: 'Erupting Volcano', cost: 20000,  pps: 600,  desc: 'Rains down red-hot points.' },
+  { id: 'time',    name: 'Time Machine',     cost: 100000, pps: 3000, desc: 'Brings helpers from every dino age at once!' },
+];
+
+// Prizes come from points earned all-time, so spending never takes them away.
+const PRIZES = [
+  { at: 1e3, name: 'Party Hat',       emoji: '\u{1F389}', click: 2 },
+  { at: 1e5, name: 'Cool Sunglasses', emoji: '\u{1F60E}', click: 10 },
+  { at: 1e6, name: 'Royal Crown',     emoji: '\u{1F451}', click: 50 },
+];
+
+// ---------- page parts ----------
+const $ = (s) => document.querySelector(s);
+const play = $('#play'), canvas = $('#rays'), g = canvas.getContext('2d');
+const hud = $('#hud'), stage = $('#stage'), rex = $('#rex'), rexSvg = $('#rexSvg');
+const ring1 = $('#ring1'), ring2 = $('#ring2'), fx = $('#fx'), eggEl = $('#egg'), hint = $('#hint');
+const scoreEl = $('#score'), ratesEl = $('#rates'), nextText = $('#nextText'), nextBar = $('#next .bar i');
+const list = $('#list'), muteBtn = $('#mute'), statsEl = $('#stats'), toastEl = $('#toast'), modal = $('#modal');
+
+// ---------- helpers ----------
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+const UNITS = ['K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
+function fmt(n) {
+  n = Math.floor(n);
+  if (n < 1000) return String(n);
+  let i = -1;
+  while (n >= 1000 && i < UNITS.length - 1) { n /= 1000; i++; }
+  const d = n < 10 ? 2 : n < 100 ? 1 : 0, p = Math.pow(10, d);
+  let t = (Math.floor(n * p) / p).toFixed(d);
+  if (t.includes('.')) t = t.replace(/\.?0+$/, '');
+  return t + UNITS[i];
+}
+function fmtSmall(n) { return n < 10 ? String(Math.round(n * 10) / 10) : fmt(n); }
+
+// ---------- game state and saving ----------
+function freshState(muted) {
+  const owned = {};
+  for (const u of UPGRADES) owned[u.id] = 0;
+  return { points: 0, total: 0, clicks: 0, owned, muted: !!muted };
+}
+let state = freshState(false);
+
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    if (!s || typeof s !== 'object') return;
+    const num = (v) => (typeof v === 'number' && isFinite(v) && v >= 0 ? v : 0);
+    state.points = num(s.points);
+    state.total = Math.max(num(s.total), state.points);
+    state.clicks = Math.floor(num(s.clicks));
+    for (const u of UPGRADES) state.owned[u.id] = Math.floor(num(s.owned && s.owned[u.id]));
+    state.muted = !!s.muted;
+  } catch (e) { /* no saved game, or the browser blocks saving */ }
+}
+function save() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* saving not allowed here */ }
+}
+
+const costOf = (u) => Math.ceil(u.cost * Math.pow(PRICE_GROWTH, state.owned[u.id]));
+function perSecond() { let r = 0; for (const u of UPGRADES) r += u.pps * state.owned[u.id]; return r; }
+function perClick() { let v = 1; for (const p of PRIZES) if (state.total >= p.at) v = p.click; return v; }
+function earn(n) { state.points += n; state.total += n; }
+
+// ---------- sound (made with the Web Audio API) ----------
+const sfx = (() => {
+  let ac = null, master = null, noiseBuf = null;
+  function ready() {
+    if (state.muted) return null;
+    if (!ac) {
+      const C = window.AudioContext || window.webkitAudioContext;
+      if (!C) return null;
+      ac = new C();
+      master = ac.createGain(); master.gain.value = 0.5; master.connect(ac.destination);
+      noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ac.state === 'suspended') ac.resume();
+    return ac;
+  }
+  function envelope(gain, t, attack, peak, decay) {
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(peak, t + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+  }
+  function tone(type, f0, f1, t, dur, vol) {
+    const o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t);
+    if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    envelope(gn, t, 0.006, vol, dur);
+    o.connect(gn); gn.connect(master); o.start(t); o.stop(t + dur + 0.05);
+  }
+  function noise(t, dur, vol, type, f0, f1, q) {
+    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), gn = ac.createGain();
+    s.buffer = noiseBuf; f.type = type; f.Q.value = q || 1;
+    f.frequency.setValueAtTime(f0, t);
+    if (f1) f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    envelope(gn, t, 0.01, vol, dur);
+    s.connect(f); f.connect(gn); gn.connect(master); s.start(t); s.stop(t + dur + 0.05);
+  }
+  function notes(list, type, step, len, vol) {
+    const t = ac.currentTime;
+    list.forEach((f, i) => tone(type, f, 0, t + i * step, len, vol));
+  }
+  return {
+    stomp() {
+      if (!ready()) return;
+      const t = ac.currentTime, p = 0.9 + Math.random() * 0.2;
+      tone('sine', 150 * p, 55 * p, t, 0.14, 0.6);
+      noise(t, 0.05, 0.12, 'lowpass', 900, 300);
+    },
+    roar() {
+      if (!ready()) return;
+      const t = ac.currentTime;
+      const o = ac.createOscillator(), lfo = ac.createOscillator(), lg = ac.createGain();
+      const f = ac.createBiquadFilter(), gn = ac.createGain();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(110, t);
+      o.frequency.linearRampToValueAtTime(150, t + 0.15);
+      o.frequency.exponentialRampToValueAtTime(60, t + 0.8);
+      lfo.frequency.value = 28; lg.gain.value = 18; lfo.connect(lg); lg.connect(o.frequency);
+      f.type = 'lowpass'; f.Q.value = 4;
+      f.frequency.setValueAtTime(750, t); f.frequency.exponentialRampToValueAtTime(260, t + 0.85);
+      gn.gain.setValueAtTime(0.0001, t);
+      gn.gain.exponentialRampToValueAtTime(0.45, t + 0.06);
+      gn.gain.setValueAtTime(0.45, t + 0.35);
+      gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+      o.connect(f); f.connect(gn); gn.connect(master);
+      o.start(t); lfo.start(t); o.stop(t + 0.95); lfo.stop(t + 0.95);
+      noise(t, 0.8, 0.22, 'bandpass', 900, 300, 1.5);
+    },
+    buy() { if (ready()) notes([523, 659, 784], 'triangle', 0.06, 0.12, 0.25); },
+    nope() { if (ready()) tone('square', 190, 140, ac.currentTime, 0.12, 0.06); },
+    egg() { if (ready()) notes([1047, 1319, 1568, 2093, 2637], 'sine', 0.05, 0.18, 0.18); },
+    fanfare() { if (ready()) notes([523, 659, 784, 1047, 784, 1047], 'triangle', 0.11, 0.22, 0.25); },
+  };
+})();
+
+// ---------- layout ----------
+let W = 0, H = 0, S = 0, cx = 0, cy = 0, dpr = 1;
+function layout() {
+  W = play.clientWidth; H = play.clientHeight;
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  const top = hud.offsetHeight + 4;
+  const avail = Math.max(120, H - top - 8);
+  S = Math.max(120, Math.min(W - 12, avail, 900));
+  cx = W / 2; cy = top + avail / 2;
+  stage.style.width = stage.style.height = S + 'px';
+  stage.style.left = cx + 'px'; stage.style.top = cy + 'px';
+  stage.style.setProperty('--hs', Math.round(S * 0.075) + 'px');
+  buildHelpers();
+}
+
+// ---------- helpers drawn around the T-rex ----------
+let helperEls = [];
+function buildHelpers(newId) {
+  ring1.textContent = ''; ring2.textContent = ''; helperEls = [];
+  const hs = S * 0.075, r1 = S * 0.36, r2 = S * 0.455;
+  const items = [];
+  for (const u of UPGRADES) for (let k = 0; k < Math.min(state.owned[u.id], MAX_SHOWN); k++) items.push(u.id);
+  const cap1 = Math.max(6, Math.floor((2 * Math.PI * r1) / (hs * 1.08)));
+  const cap2 = Math.max(6, Math.floor((2 * Math.PI * r2) / (hs * 1.08)));
+  placeRing(ring1, items.slice(0, cap1), r1, 0);
+  placeRing(ring2, items.slice(cap1, cap1 + cap2), r2, 0.5);
+  if (newId) {
+    const mine = helperEls.filter(el => el.dataset.id === newId);
+    if (mine.length && state.owned[newId] <= MAX_SHOWN) mine[mine.length - 1].classList.add('pop');
+  }
+}
+function placeRing(ring, ids, r, offset) {
+  ids.forEach((id, i) => {
+    const el = document.createElement('div');
+    el.className = 'helper'; el.dataset.id = id;
+    el.style.setProperty('--a', (((i + offset) / ids.length) * 360 - 90) + 'deg');
+    el.style.setProperty('--r', r + 'px');
+    el.innerHTML = `<div class="hop">${ICONS[id]}</div>`;
+    ring.appendChild(el); helperEls.push(el);
+  });
+}
+function hopRandomHelper() {
+  if (!helperEls.length) return;
+  const el = helperEls[(Math.random() * helperEls.length) | 0].firstElementChild;
+  if (el.animate) el.animate([
+    { transform: 'translateY(0) scale(1)' },
+    { transform: 'translateY(-28%) scale(1.12)' },
+    { transform: 'translateY(0) scale(1)' },
+  ], { duration: 320, easing: 'ease-out' });
+}
+
+// ---------- upgrade menu ----------
+function makeShop() {
+  list.textContent = '';
+  for (const u of UPGRADES) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'card'; b.title = u.desc;
+    b.innerHTML = `<span class="icon">${ICONS[u.id]}</span>
+      <span class="info"><span class="name">${u.name}</span><span class="desc">${u.desc}</span>
+        <span class="meta"><span class="cost"></span><span class="rate">+${fmtSmall(u.pps)}/sec each</span></span></span>
+      <span class="owned"><b>0</b><small>owned</small></span>
+      <span class="bar"><i></i></span>`;
+    b.addEventListener('click', () => buy(u));
+    list.appendChild(b);
+    u.el = { card: b, cost: b.querySelector('.cost'), owned: b.querySelector('.owned b'), bar: b.querySelector('.bar i') };
+  }
+}
+function refreshShop() {
+  for (const u of UPGRADES) {
+    const c = costOf(u), can = state.points >= c;
+    setText(u.el.cost, fmt(c) + ' pts');
+    setText(u.el.owned, String(state.owned[u.id]));
+    if (u.el.card.classList.contains('cant') === can) u.el.card.classList.toggle('cant', !can);
+    const w = (Math.min(1, state.points / c) * 100).toFixed(1) + '%';
+    if (u.el.bar.style.width !== w) u.el.bar.style.width = w;
+    u.el.card.setAttribute('aria-label', `${u.name}: costs ${fmt(c)} points, you own ${state.owned[u.id]}`);
+  }
+}
+function replay(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+function buy(u) {
+  const c = costOf(u);
+  if (state.points < c) { replay(u.el.card, 'shake'); sfx.nope(); return; }
+  state.points -= c;
+  state.owned[u.id]++;
+  sfx.buy();
+  replay(u.el.card, 'flash');
+  buildHelpers(u.id);
+  refreshShop();
+  save();
+}
+
+// ---------- floating numbers and sparkles ----------
+function floatText(x, y, text, cls) {
+  while (fx.childElementCount > 70) fx.firstElementChild.remove();
+  const el = document.createElement('div');
+  el.className = 'float' + (cls ? ' ' + cls : '');
+  el.textContent = text;
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  el.style.setProperty('--dx', (Math.random() * 50 - 25) + 'px');
+  el.addEventListener('animationend', () => el.remove());
+  fx.appendChild(el);
+}
+function sparkles(x, y) {
+  for (let i = 0; i < 10; i++) {
+    const el = document.createElement('div'), a = (i / 10) * Math.PI * 2, d = 50 + Math.random() * 40;
+    el.className = 'spark'; el.textContent = '★';
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+    el.style.setProperty('--dx', Math.cos(a) * d + 'px');
+    el.style.setProperty('--dy', Math.sin(a) * d + 'px');
+    el.addEventListener('animationend', () => el.remove());
+    fx.appendChild(el);
+  }
+}
+
+// ---------- clicking the T-rex ----------
+let pulse = 0;
+function bounce() {
+  if (!rexSvg.animate) return;
+  rexSvg.animate([
+    { transform: 'scale(1, 1)' },
+    { transform: 'scale(1.08, 0.88)', offset: 0.3 },
+    { transform: 'scale(0.96, 1.06)', offset: 0.65 },
+    { transform: 'scale(1, 1)' },
+  ], { duration: 260, easing: 'ease-out' });
+}
+function clickRex(x, y) {
+  const v = perClick();
+  earn(v);
+  state.clicks++;
+  floatText(x, y - 10, '+' + fmt(v));
+  bounce();
+  pulse = 1;
+  sfx.stomp();
+  if (state.clicks % 25 === 0) sfx.roar();
+  if (!hint.hidden) hint.hidden = true;
+}
+rex.addEventListener('pointerdown', (e) => {
+  if (e.button > 0) return;
+  e.preventDefault();
+  const r = play.getBoundingClientRect();
+  clickRex(e.clientX - r.left, e.clientY - r.top);
+});
+rex.addEventListener('keydown', (e) => {
+  if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); clickRex(cx, cy - S * 0.2); }
+});
+rex.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ---------- golden egg ----------
+const egg = { on: false, wait: 25 + Math.random() * 20, x: 0, y: 0, base: 0, vx: 0, t: 0 };
+function spawnEgg() {
+  const fromLeft = Math.random() < 0.5;
+  egg.on = true; egg.t = 0;
+  egg.x = fromLeft ? -70 : W + 6;
+  egg.vx = (fromLeft ? 1 : -1) * (W + 140) / 11;
+  egg.base = H * 0.22 + Math.random() * H * 0.5;
+  eggEl.hidden = false;
+  moveEgg();
+}
+function moveEgg() {
+  egg.y = egg.base + Math.sin(egg.t * 2.5) * 14;
+  eggEl.style.transform = `translate(${egg.x}px, ${egg.y}px) rotate(${Math.sin(egg.t * 3) * 12}deg)`;
+}
+function hideEgg() { egg.on = false; eggEl.hidden = true; egg.wait = 45 + Math.random() * 45; }
+function updateEgg(dt) {
+  if (!egg.on) { egg.wait -= dt; if (egg.wait <= 0) spawnEgg(); return; }
+  egg.t += dt; egg.x += egg.vx * dt;
+  moveEgg();
+  if ((egg.vx > 0 && egg.x > W + 10) || (egg.vx < 0 && egg.x < -80)) hideEgg();
+}
+eggEl.addEventListener('pointerdown', (e) => {
+  if (e.button > 0 || !egg.on) return;
+  e.preventDefault(); e.stopPropagation();
+  const bonus = Math.max(30, Math.round(perSecond() * 60));
+  earn(bonus);
+  const x = egg.x + 32, y = egg.y + 38;
+  floatText(x, y, '+' + fmt(bonus) + ' Golden Egg!', 'gold');
+  sparkles(x, y);
+  sfx.egg();
+  hideEgg();
+});
+eggEl.addEventListener('keydown', (e) => {
+  if ((e.key === ' ' || e.key === 'Enter') && egg.on) { e.preventDefault(); eggEl.dispatchEvent(new PointerEvent('pointerdown', { button: 0 })); }
+});
+
+// ---------- prizes (hat, sunglasses, crown) ----------
+let prizesShown = 0;
+const prizesWon = () => PRIZES.filter(p => state.total >= p.at).length;
+function dressRex() {
+  const t = state.total;
+  $('#accHat').style.display = t >= 1e3 && t < 1e6 ? '' : 'none';
+  $('#accShades').style.display = t >= 1e5 ? '' : 'none';
+  $('#accCrown').style.display = t >= 1e6 ? '' : 'none';
+}
+let toastQueue = [], toastBusy = false;
+function toast(msg) { toastQueue.push(msg); if (!toastBusy) nextToast(); }
+function nextToast() {
+  const msg = toastQueue.shift();
+  if (!msg) { toastBusy = false; return; }
+  toastBusy = true;
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  setTimeout(() => { toastEl.classList.remove('show'); setTimeout(nextToast, 450); }, 3800);
+}
+function checkPrizes() {
+  const n = prizesWon();
+  if (n <= prizesShown) return;
+  for (let i = prizesShown; i < n; i++) {
+    const p = PRIZES[i];
+    toast(`${p.emoji} ${fmt(p.at)} points earned! Your T-rex got a ${p.name}! Clicks are now worth ${p.click}.`);
+  }
+  prizesShown = n;
+  sfx.fanfare();
+  dressRex();
+}
+
+// ---------- the light rays behind the T-rex ----------
+let rayAngle = 0, raySpeed = 0.05, rot1 = 0, rot2 = 0;
+function drawRays(dt) {
+  const target = 0.05 + 0.6 * Math.min(1, Math.log10(1 + perSecond()) / 5);   // more points per second = faster spin
+  raySpeed += (target - raySpeed) * Math.min(1, dt * 2);
+  rayAngle = (rayAngle + raySpeed * dt) % (Math.PI * 2);
+  pulse = Math.max(0, pulse - dt * 3);
+
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const glow = g.createRadialGradient(cx, cy, 0, cx, cy, S * 0.6);
+  glow.addColorStop(0, `rgba(255,255,255,${0.5 + pulse * 0.2})`);
+  glow.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = glow;
+  g.fillRect(0, 0, W, H);
+
+  const R = Math.hypot(Math.max(cx, W - cx), Math.max(cy, H - cy)) + 20, n = 28, half = 0.0095, r0 = S * 0.06;
+  g.fillStyle = `rgba(255,255,255,${0.3 + pulse * 0.15})`;
+  g.beginPath();
+  for (let i = 0; i < n; i++) {
+    const a = rayAngle + (i * Math.PI * 2) / n;
+    g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    g.lineTo(cx + Math.cos(a - half) * R, cy + Math.sin(a - half) * R);
+    g.lineTo(cx + Math.cos(a + half) * R, cy + Math.sin(a + half) * R);
+    g.closePath();
+  }
+  g.fill();
+}
+
+// ---------- every frame ----------
+let last = 0, hopT = 0, autoT = 0, autoSum = 0, saveT = 0, slowT = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!last) last = now;
+  const dt = Math.min((now - last) / 1000, 3600);   // helpers keep working if the tab was in the background
+  last = now;
+
+  const rate = perSecond();
+  if (rate > 0) {
+    const got = rate * dt;
+    earn(got);
+    autoSum += got; autoT += dt;
+    if (autoT >= 1) {
+      floatText(cx + (Math.random() - 0.5) * S * 0.3, cy - S * 0.18, '+' + fmtSmall(autoSum), 'auto');
+      autoT = 0; autoSum = 0;
+    }
+    hopT += dt;
+    const every = clamp(1 / Math.sqrt(helperEls.length || 1), 0.12, 0.8);
+    if (hopT >= every) { hopT = 0; hopRandomHelper(); }
+  }
+
+  rot1 = (rot1 + dt * 6) % 360; rot2 = (rot2 - dt * 4) % 360;
+  ring1.style.setProperty('--rot', rot1.toFixed(2) + 'deg');
+  ring2.style.setProperty('--rot', rot2.toFixed(2) + 'deg');
+
+  updateEgg(dt);
+  drawRays(dt);
+
+  setText(scoreEl, fmt(state.points));
+  checkPrizes();
+
+  slowT += dt;
+  if (slowT > 0.1) {
+    slowT = 0;
+    refreshShop();
+    setText(ratesEl, `${fmtSmall(rate)} per second · ${fmt(perClick())} per click`);
+    const p = PRIZES.find(p => state.total < p.at);
+    if (p) {
+      setText(nextText, `Next prize: ${p.emoji} ${p.name} at ${fmt(p.at)}`);
+      nextBar.style.width = (Math.min(1, state.total / p.at) * 100).toFixed(1) + '%';
+    } else {
+      setText(nextText, 'You won every prize! \u{1F451}');
+      nextBar.style.width = '100%';
+    }
+    setText(statsEl, `Clicks: ${fmt(state.clicks)} · Earned all-time: ${fmt(state.total)}`);
+  }
+
+  saveT += dt;
+  if (saveT > 5) { saveT = 0; save(); }
+}
+
+// ---------- sound and start-over buttons ----------
+function showMute() { muteBtn.textContent = state.muted ? '\u{1F507} Sound: Off' : '\u{1F50A} Sound: On'; }
+muteBtn.addEventListener('click', () => { state.muted = !state.muted; showMute(); save(); if (!state.muted) sfx.buy(); });
+
+$('#reset').addEventListener('click', () => { modal.hidden = false; $('#keep').focus(); });
+$('#keep').addEventListener('click', () => { modal.hidden = true; });
+modal.addEventListener('click', (e) => { if (e.target === modal) modal.hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') modal.hidden = true; });
+$('#wipe').addEventListener('click', () => {
+  state = freshState(state.muted);
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ }
+  save();
+  prizesShown = 0;
+  dressRex();
+  buildHelpers();
+  hideEgg(); egg.wait = 25 + Math.random() * 20;
+  refreshShop();
+  hint.hidden = false;
+  modal.hidden = true;
+});
+
+// ---------- start ----------
+load();
+prizesShown = prizesWon();   // no prize pop-ups for prizes already won
+makeShop();
+showMute();
+dressRex();
+hint.hidden = state.clicks > 0;
+layout();
+refreshShop();
+if (window.ResizeObserver) new ResizeObserver(layout).observe(play);
+else window.addEventListener('resize', layout);
+document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+window.addEventListener('pagehide', save);
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
