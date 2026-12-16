@@ -4,6 +4,8 @@
 
 **Also in this repo:** [Dino Clicker](https://teachertested.github.io/TheBros/dino-clicker.html) (`dino-clicker.html`). Click a giant T-Rex for points and hire 7 kinds of dino helpers that click it for you. It has golden eggs, prizes for your T-Rex, and auto-save.
 
+**And:** [Titan Boa](https://teachertested.github.io/TheBros/titan-boa.html) (`titan-boa.html`), a snake game for 1 or 2 players. Eat glowing blue and yellow orbs to level up (each level costs 10% more than the last), grab speed boosts and power-ups, and bite smaller bot snakes head-on. Every 10 levels a guardian appears; beat it to evolve into a new snake with its own ability. Collect gold nuggets for premium skins, fill the Snake-Dex, earn achievements, and face the Titan Boa in the battle arena at level 100. It has 3 save slots, plus 2-player Versus and Co-op on one keyboard (WASD + Space, arrows + Enter).
+
 ## How to play
 
 1. Pick an egg and tap **A** to hatch it.
