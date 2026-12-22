@@ -6,6 +6,8 @@
 
 **And:** [Titan Boa](https://teachertested.github.io/TheBros/titan-boa.html) (`titan-boa.html`), a snake game for 1 or 2 players. Eat glowing blue and yellow orbs to level up (each level costs 10% more than the last), grab speed boosts and power-ups, and bite smaller bot snakes head-on. Every 10 levels a guardian appears; beat it to evolve into a new snake with its own ability. Collect gold nuggets for premium skins, fill the Snake-Dex, earn achievements, and face the Titan Boa in the battle arena at level 100. It has 3 save slots, plus 2-player Versus and Co-op on one keyboard (WASD + Space, arrows + Enter).
 
+**And:** [Egg Heist](https://teachertested.github.io/TheBros/egg-heist.html) (`egg-heist.html`), a pixel-art stealth game. You're a tiny raptor stealing eggs from sleeping giants. Every step sends out a noise ripple, and different eggs change how you move. Throw rocks, roll logs, or get two giants arguing to clear the way. Stolen eggs hatch into raptors with their own skills. It has 12 levels, a sunrise timer, and auto-save. Keyboard: arrows or WASD to move, Shift to tiptoe, Space to run, click or F to throw, E to drop an egg or finish, Q for a skill. It also has touch controls.
+
 ## How to play
 
 1. Pick an egg and tap **A** to hatch it.
