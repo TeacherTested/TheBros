@@ -8,6 +8,8 @@
 
 **And:** [Egg Heist](https://teachertested.github.io/TheBros/egg-heist.html) (`egg-heist.html`), a pixel-art stealth game. You're a tiny raptor stealing eggs from sleeping giants. Every step sends out a noise ripple, and different eggs change how you move. Throw rocks, roll logs, or get two giants arguing to clear the way. Stolen eggs hatch into raptors with their own skills. It has 12 levels, a sunrise timer, and auto-save. Keyboard: arrows or WASD to move, Shift to tiptoe, Space to run, click or F to throw, E to drop an egg or finish, Q for a skill. It also has touch controls.
 
+**And:** [Dino Showdown](https://teachertested.github.io/TheBros/dino-showdown.html) (`dino-showdown.html`), a pixel-art fighting game for 1 or 2 players. Pick from 8 dinosaurs (4 to start, 3 to unlock in the one-player ladder, and a secret boss), each with its own heavy attack and rage move. The 5 arenas have hazards like geysers, tar pits, and a crumbling cliff, and there are Tiny Dinos and Meteor Madness party modes. Player 1: WASD to move, jump, and block, F light, G heavy, H rage. Player 2: arrows, then `,` light, `.` heavy, `/` rage. It is also set up for game controllers and touch.
+
 ## How to play
 
 1. Pick an egg and tap **A** to hatch it.
