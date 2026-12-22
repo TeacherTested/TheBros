@@ -390,7 +390,7 @@ function buildWorld() {
 function resize() {
   const rect = box.getBoundingClientRect();
   const cw = Math.max(1, rect.width), ch = Math.max(1, rect.height);
-  const s = Math.max(2, Math.round(Math.min(ch / 190, cw / 120)));
+  const s = Math.max(2, Math.round(Math.min(ch / 152, cw / 96))); // size of one art pixel on screen
   const nW = Math.ceil(cw / s), nH = Math.ceil(ch / s);
   if (nW === W && nH === H && s === S) return;
   const sx = W ? nW / W : 1, sy = H ? nH / H : 1;
