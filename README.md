@@ -10,6 +10,8 @@
 
 **And:** [Dino Showdown](https://teachertested.github.io/TheBros/dino-showdown.html) (`dino-showdown.html`), a pixel-art fighting game for 1 or 2 players. Pick from 8 dinosaurs (4 to start, 3 to unlock in the one-player ladder, and a secret boss), each with its own heavy attack and rage move. The 5 arenas have hazards like geysers, tar pits, and a crumbling cliff, and there are Tiny Dinos and Meteor Madness party modes. Player 1: WASD to move, jump, and block, F light, G heavy, H rage. Player 2: arrows, then `,` light, `.` heavy, `/` rage. It is also set up for game controllers and touch.
 
+**And:** [Nest Defenders](https://teachertested.github.io/TheBros/nest-defenders.html) (`nest-defenders.html`), a pixel-art tower defense game. Guard ten eggs from the Egg Heist raptor gang with 7 kinds of defenders, each of which can evolve in two ways. Move Mama Maia the Maiasaura to bite thieves, roar, and rescue stolen eggs. There are 6 maps, some with floods, lava, and geysers, plus an endless mode, an easier setting, and auto-save. Click a card (or press 1 to 7), then click the ground to build. Arrows or WASD move Mama, Space roars, Enter starts the next wave. It also has touch controls.
+
 ## How to play
 
 1. Pick an egg and tap **A** to hatch it.

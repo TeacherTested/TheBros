@@ -1,0 +1,1028 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nest Defenders</title>
+<meta name="claude:search" content="Nest Defenders, a pixel-art tower defense game where dinosaurs guard a nest of eggs from a gang of masked raptor thieves. Build and evolve seven kinds of defenders, move Mama Maia the Maiasaura to rescue stolen eggs, and play six maps with floods, geysers, and lava, plus an endless mode. Played with a mouse and keyboard, or touch.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+html, body { margin: 0; height: 100%; background: #1a1226; overflow: hidden; }
+body { display: grid; place-items: start; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#game { display: block; image-rendering: pixelated; image-rendering: crisp-edges; image-rendering: pixelated; touch-action: none; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" role="img" aria-label="Nest Defenders: a tower defense game played with the mouse, keyboard, or touch"></canvas>
+<script>
+"use strict";
+/* NEST DEFENDERS: a single-file game. No libraries, no images, no sound files. */
+/* ============================================================
+   1. PIXEL TOOLS: a tiny drawing kit and the lettering
+   ============================================================ */
+// A small pixel grid. Each cell holds a palette number (0 = empty).
+class Px {
+  constructor(w, h) { this.w = w; this.h = h; this.d = new Uint8Array(w * h); }
+  set(x, y, c) { x = Math.floor(x); y = Math.floor(y); if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.d[y * this.w + x] = c; }
+  get(x, y) { return x >= 0 && y >= 0 && x < this.w && y < this.h ? this.d[y * this.w + x] : 0; }
+  rect(x, y, w, h, c) { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.set(x + i, y + j, c); return this; }
+  ell(cx, cy, rx, ry, c) {
+    for (let y = Math.floor(cy - ry); y <= cy + ry; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++) {
+      const a = (x + 0.5 - cx) / rx, b = (y + 0.5 - cy) / ry;
+      if (a * a + b * b <= 1) this.set(x, y, c);
+    }
+    return this;
+  }
+  // tapered limb through a list of [x, y, radius]
+  limb(p, c) {
+    for (let i = 0; i < p.length - 1; i++) {
+      const [x0, y0, r0] = p[i], [x1, y1, r1] = p[i + 1];
+      const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2));
+      for (let k = 0; k <= n; k++) {
+        const t = k / n, r = r0 + (r1 - r0) * t;
+        this.ell(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, r, r, c);
+      }
+    }
+    return this;
+  }
+  poly(pts, c) {
+    const ys = pts.map(p => p[1]);
+    for (let y = Math.floor(Math.min(...ys)); y <= Math.max(...ys); y++) {
+      const yy = y + 0.5, xs = [];
+      for (let i = 0; i < pts.length; i++) {
+        const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+        if ((ay <= yy && by > yy) || (by <= yy && ay > yy)) xs.push(ax + (yy - ay) / (by - ay) * (bx - ax));
+      }
+      xs.sort((a, b) => a - b);
+      for (let i = 0; i + 1 < xs.length; i += 2) for (let x = Math.round(xs[i]); x < Math.round(xs[i + 1]); x++) this.set(x, y, c);
+    }
+    return this;
+  }
+  // light from above: top edge of `mid` becomes `light`, bottom edge becomes `dark`
+  shade(mid, light, dark, lt = 2, dt = 3) {
+    const s = this.d.slice(), d = this.d, w = this.w, n = s.length;
+    for (let i = 0; i < n; i++) {
+      if (s[i] !== mid) continue; let done = false;
+      for (let k = 1; k <= dt; k++) { const j = i + k * w; if (j >= n || !s[j]) { d[i] = dark; done = true; break; } }
+      if (!done) for (let k = 1; k <= lt; k++) { const j = i - k * w; if (j < 0 || !s[j]) { d[i] = light; break; } }
+    }
+    return this;
+  }
+  outline(c) {
+    const s = this.d.slice(), d = this.d, w = this.w, h = this.h;
+    for (let i = 0, n = s.length; i < n; i++) if (s[i] && s[i] !== 0) { const x = i % w; if (x > 0 && !s[i - 1]) d[i - 1] = c; if (x < w - 1 && !s[i + 1]) d[i + 1] = c; if (i >= w && !s[i - w]) d[i - w] = c; if (i < w * (h - 1) && !s[i + w]) d[i + w] = c; }
+    return this;
+  }
+  stamp(o, dx = 0, dy = 0) {
+    if (o.w === this.w && o.h === this.h && !dx && !dy) { const a = this.d, b = o.d; for (let i = 0; i < b.length; i++) if (b[i]) a[i] = b[i]; return this; }
+    for (let y = 0; y < o.h; y++) for (let x = 0; x < o.w; x++) { const c = o.d[y * o.w + x]; if (c) this.set(x + dx, y + dy, c); }
+    return this;
+  }
+  // turn into a canvas; pal[index] = "#rrggbb"
+  bake(pal, flip = false) {
+    const cv = document.createElement('canvas'); cv.width = this.w; cv.height = this.h;
+    const cx = cv.getContext('2d'), im = cx.createImageData(this.w, this.h), out = new Uint32Array(im.data.buffer), lut = pal.map(p => { if (!p) return 0; const v = parseInt(p.slice(1), 16); return (255 << 24 | (v & 255) << 16 | (v & 0xff00) | v >> 16) >>> 0; });
+    for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) { const c = this.d[y * this.w + (flip ? this.w - 1 - x : x)]; if (c) out[y * this.w + x] = lut[c]; }
+    cx.putImageData(im, 0, 0);
+    return cv;
+  }
+}
+function art(rows, pal) { // rows of characters, pal maps character to colour
+  const keys = Object.keys(pal), p = new Px(Math.max(...rows.map(r => r.length)), rows.length);
+  rows.forEach((r, y) => [...r].forEach((c, x) => { const i = keys.indexOf(c); if (i >= 0) p.set(x, y, i + 1); }));
+  return p.bake([0, ...keys.map(k => pal[k])]);
+}
+/* ---------- 5x7 pixel lettering ---------- */
+const GLYPHS = '0000000000|00005F0000|0007000700|147F147F14|242A7F2A12|2313086462|3649562050|0005030000|001C224100|0041221C00|2A1C7F1C2A|08083E0808|0050300000|0808080808|0060600000|2010080402|3E5149453E|00427F4000|7249494946|2141494D33|1814127F10|2745454539|3C4A494931|4121110907|3649494936|464949291E|0036360000|0056360000|0008142241|1414141414|4122140800|0201590906|3E415D594E|7C1211127C|7F49494936|3E41414122|7F4141413E|7F49494941|7F09090901|3E41415173|7F0808087F|00417F4100|2040413F01|7F08142241|7F40404040|7F021C027F|7F0408107F|3E4141413E|7F09090906|3E4151215E|7F09192946|2649494932|03017F0103|3F4040403F|1F2040201F|3F4038403F|6314081463|0304780403|6159494D43|007F414141|0204081020|004141417F|0402010204|4040404040|0003070800|2054547840|7F28444438|3844444428|384444287F|3854545418|00087E0902|18A4A49C78|7F08040478|00447D4000|2040403D00|7F10284400|00417F4000|7C04780478|7C08040478|3844444438|FC18242418|18242418FC|7C08040408|4854545424|04043F4424|3C4040207C|1C2040201C|3C4030403C|4428102844|4C9090907C|4464544C44'.split('|');
+const fontCache = {};
+function fontSheet(col) {
+  if (fontCache[col]) return fontCache[col];
+  const cv = document.createElement('canvas'); cv.width = GLYPHS.length * 6; cv.height = 8;
+  const c = cv.getContext('2d'); c.fillStyle = col;
+  GLYPHS.forEach((g, i) => { for (let x = 0; x < 5; x++) { const b = parseInt(g.substr(x * 2, 2), 16); for (let y = 0; y < 8; y++) if (b >> y & 1) c.fillRect(i * 6 + x, y, 1, 1); } });
+  return fontCache[col] = cv;
+}
+
+/* ============================================================
+   2. THE DINOSAURS: each one is a little pixel puppet.
+   A "pose" says where the hips, neck, jaw, and feet go, and the
+   puppet is drawn from that. Animations are lists of poses.
+   Angles are in radians; positive points up.
+   ============================================================ */
+const turn = (x, y, a) => { const c = Math.cos(a), s = Math.sin(a); return [x * c + y * s, -x * s + y * c]; };
+
+/* colours: 1 outline, 2 dark, 3 body, 4 light, 5 belly, 6 white, 7 accent, 8 accent dark,
+   9 horn and tooth, 10 pupil, 11 mouth, 12 far legs, 13 gold, 14 extra */
+const paint = (o, d, b, l, belly, a, ad, far, extra) => [0, o, d, b, l, belly, '#ffffff', a, ad, '#fff3d6', '#1a0d14', '#d8404f', far, '#ffd34d', extra || ad];
+const PAINT = {
+  rex: [paint('#2a1420', '#8f3a2e', '#c4553a', '#e58a4f', '#f3c98b', '#7a2436', '#5c1b2c', '#6e2a2a'), paint('#14242e', '#2c5a6e', '#3f86a0', '#74bcc8', '#dff0d0', '#1f3f66', '#182f4e', '#21485a'), paint('#241a08', '#8a6a1c', '#c89a2e', '#f0cc5a', '#fff2c0', '#6a2a3a', '#4a1c28', '#6a4e14')],
+  cera: [paint('#15202e', '#2f5d7c', '#4488a6', '#76bfc9', '#d3e6c4', '#e2883f', '#b05a2c', '#264a63'), paint('#2b1a14', '#8a5a2c', '#c08a3e', '#e6bd66', '#fbe9b8', '#3f9c86', '#2b6e62', '#6a4422'), paint('#26121e', '#8a3050', '#bc4a6c', '#ec7e94', '#ffdcd4', '#ffd34d', '#c98a26', '#6a223c')],
+  anky: [paint('#1d2414', '#5a6a2e', '#86984a', '#b4c46c', '#ece4b0', '#b0793c', '#7d5028', '#475424', '#8c6a4c'), paint('#251a30', '#5b4a86', '#8370b4', '#b0a0d8', '#ece2f2', '#d8606a', '#9c3f50', '#483a6c', '#8a5a78'), paint('#2a0f0c', '#8a3a24', '#b85a34', '#e68c54', '#fbdcaa', '#4a4450', '#322e38', '#6a2a1a', '#ff8a2c')],
+  raptor: [paint('#1c1426', '#2f8a6b', '#4fc48a', '#8ff0a8', '#f3f0b8', '#ff7a4d', '#c24a2c', '#236a54'), paint('#1f1420', '#a32d6b', '#dc5a9c', '#ff9cc8', '#ffe6e0', '#ffd34d', '#cf8a26', '#7c2252'), paint('#161c30', '#5a78b4', '#86a6dc', '#bcd6f6', '#f4f8ff', '#ffb43a', '#c4781e', '#40588a')],
+  stego: [paint('#261a30', '#6a4a86', '#8d66a8', '#b893c9', '#ead2d6', '#f0b43c', '#c67a2c', '#553b6e'), paint('#14261f', '#2f6e5a', '#46987a', '#7cc8a0', '#e4eecb', '#e8604c', '#a83c34', '#245646'), paint('#2a1008', '#8a4a20', '#bc7234', '#e8a45c', '#fce4b4', '#d8402c', '#982a1e', '#683616')],
+  pachy: [paint('#2a1a12', '#a0602c', '#d08a3e', '#f0bc68', '#fdebc4', '#5a8ad8', '#3a5fa4', '#7c4a22', '#8cb4f0'), paint('#161e2c', '#4a5a7c', '#7084aa', '#a2b6d4', '#e6ecf4', '#d8483e', '#9c2c2c', '#3a4764', '#f08070')],
+  spino: [paint('#10202a', '#1f5f6e', '#2f8a94', '#62bcb8', '#d8ecc8', '#e8503c', '#a8322c', '#184c58'), paint('#241826', '#6e3550', '#9c5270', '#cc8098', '#f4d8cc', '#5ab4e0', '#3a7cac', '#562a40')],
+  brach: [paint('#17261f', '#3f7350', '#5f9e62', '#94c973', '#dfe7a5', '#3a6b58', '#2d5546', '#335d43'), paint('#2a1a12', '#8a5230', '#b87a44', '#e0aa68', '#f8e2b0', '#7a3a24', '#5a2a1c', '#6a3e24'), paint('#16202e', '#4a6a94', '#6c94c0', '#a4c8e6', '#eef4f8', '#ffd34d', '#c98a26', '#3a5478')],
+  maia: [paint('#2e1420', '#b0483c', '#e27a54', '#ffb27a', '#ffe8c0', '#8a2f3c', '#6a2230', '#8a3a34')],
+  thief: [
+    paint('#14161e', '#4a5a5e', '#6e8488', '#9cb2b0', '#d8dccc', '#8a3a3a', '#5e2628', '#3a484c'), // sneak
+    paint('#241408', '#c9731f', '#f5a62e', '#ffd763', '#fff2c0', '#3aa6d8', '#1f6c94', '#8f4b16'), // bolt
+    paint('#14161e', '#5e6474', '#8b93a5', '#bcc5d1', '#e8e4d8', '#a5573c', '#743824', '#464b5a'), // rocko
+    paint('#120e1e', '#2c2a45', '#474470', '#6f6ba3', '#a9a4cc', '#c04de0', '#7a2c94', '#1d1b33'), // shade
+    paint('#101c34', '#3465b5', '#5a94e6', '#9cc8ff', '#eaf3ff', '#ffd0ea', '#c88ab0', '#234a8c'), // lulla
+    paint('#260c14', '#a32d3b', '#dc4a4a', '#ff8c74', '#ffe0c2', '#f7e36b', '#b89a2c', '#741d2c'), // slinger
+    paint('#3a2408', '#c98a1c', '#f4c534', '#fff08a', '#fffbe0', '#ffffff', '#d8c890', '#94600f'), // goldie
+  ],
+  queen: [paint('#1b0f2a', '#5b2a78', '#8a3f9c', '#c76bc0', '#f5c2d8', '#3b1c58', '#2b1442', '#472060'), paint('#2a1a08', '#a8761c', '#dca62e', '#ffdc6a', '#fff4c8', '#7a3f9c', '#58287a', '#7e5814')],
+};
+
+/* ---------- bodies ---------- */
+const BODY = {
+  rex:    { kind: 'biped', leg: 30, body: 21, hipR: 11, chestR: 9.5, neck: 9, neckR: [8, 7], tail: [11, 8.5], arm: 5, armR: 1.8, stripes: 7, thigh: 7.5,
+            up: [[-8, -7], [0, -11], [12, -9], [21, -6], [24, -1], [22, 3], [2, 3], [-7, 4]], lo: [[-6, 0], [2, 2], [21, 2], [19, 6], [8, 8], [-4, 8]], eye: [4, -7], nose: [21, -3], teeth: [7, 21], pose: { lean: .22, neck: .95, ha: .04, ta: .16, tc: .05, nf: [-9, 0], ff: [8, 0] } },
+  raptor: { kind: 'biped', leg: 22, body: 14, hipR: 6.4, chestR: 5.6, neck: 11, neckR: [4.4, 3.8], tail: [10, 4.6], arm: 9, armR: 1.6, stripes: 5, thigh: 4.8, plume: 1,
+            up: [[-5, -5], [0, -7], [7, -5], [15, -3], [17, 0], [14, 2], [1, 2], [-5, 3]], lo: [[-4, 0], [1, 1], [14, 1], [12, 4], [0, 5]], eye: [1, -5], nose: [14, -1], teeth: [6, 14], pose: { lean: .15, neck: 1.05, ha: .02, ta: .18, tc: .03, nf: [-7, 0], ff: [7, 0], arm: .1 } },
+  pachy:  { kind: 'biped', leg: 24, body: 16, hipR: 8.4, chestR: 7.4, neck: 9, neckR: [5.6, 4.8], tail: [9, 6.4], arm: 6, armR: 1.7, stripes: 0, spots: 1, thigh: 5.8, dome: 1,
+            up: [[-6, -4], [0, -6], [7, -4], [14, -1], [15, 2], [13, 4], [1, 3], [-6, 3]], lo: [[-4, 1], [2, 2], [12, 3], [11, 6], [0, 6]], eye: [3, -4], nose: [13, 0], pose: { lean: .2, neck: 1.0, ha: -.08, ta: .14, tc: .03, nf: [-8, 0], ff: [7, 0] } },
+  spino:  { kind: 'biped', leg: 27, body: 25, hipR: 10, chestR: 9.4, neck: 14, neckR: [7, 5.4], tail: [12, 7.6], arm: 13, armR: 2.6, stripes: 4, thigh: 6.8, sail: 21,
+            up: [[-6, -6], [0, -8], [7, -6], [14, -4], [26, -4], [30, -1], [28, 3], [16, 1], [2, 2], [-6, 3]], lo: [[-5, 0], [2, 1], [15, 1], [27, 3], [25, 6], [12, 5], [-3, 6]], eye: [2, -6], nose: [25, -3], teeth: [8, 27], pose: { lean: .2, neck: .92, ha: -.05, ta: .12, tc: .04, nf: [-9, 0], ff: [9, 0], arm: .15 } },
+  cera:   { kind: 'quad', rl: 17, fl: 17, body: 30, r1: 12.5, r2: 12, mid: 2, neck: 7, neckR: 9, tail: [8, 6.5], legR: 4.6, spots: 1, headKind: 'trike',
+            up: [[-4, -8], [4, -9], [12, -4], [19, 0], [21, 5], [18, 8], [2, 7], [-5, 5]], lo: [[-3, 4], [2, 6], [15, 7], [14, 11], [2, 11]], eye: [5, -5], nose: [15, 1], pose: { lean: .04, neck: .2, ha: 0, ta: -.25, tc: -.05 } },
+  anky:   { kind: 'quad', rl: 11, fl: 11, body: 32, r1: 12, r2: 11, mid: 1, neck: 7, neckR: 7, tail: [10, 6], legR: 4.4, armor: 1, headKind: 'anky',
+            up: [[-5, -6], [2, -7], [9, -5], [13, -1], [13, 3], [9, 5], [-4, 5]], lo: [[-3, 3], [10, 3], [8, 7], [-2, 7]], eye: [3, -4], nose: [11, 0], pose: { lean: .02, neck: .1, ha: 0, ta: .12, tc: .07 } },
+  stego:  { kind: 'quad', rl: 21, fl: 15, body: 29, r1: 12.5, r2: 9.5, mid: 4, neck: 11, neckR: 6, tail: [11, 7], legR: 4.4, plates: 1, headKind: 'stego',
+            up: [[-5, -4], [2, -5], [9, -3], [14, 0], [13, 3], [-4, 3]], lo: [[-3, 1], [12, 2], [10, 5], [-2, 5]], eye: [2, -3], nose: [12, 0], pose: { lean: -.12, neck: -.15, ha: 0, ta: .16, tc: .03 } },
+};
+BODY.brach = { kind: 'quad', rl: 25, fl: 28, body: 25, r1: 12.5, r2: 11.5, mid: 2, neck: 33, neckR: 5.4, tail: [11, 6.5], legR: 4.6, spots: 1, headKind: 'plain',
+  up: [[-5, -4], [1, -6], [7, -4], [12, -1], [12, 2], [2, 3], [-5, 3]], lo: [[-3, 1], [11, 2], [9, 5], [-1, 5]], eye: [0, -4], nose: [10, -1], pose: { lean: .12, neck: 1.0, ha: -.06, ta: -.22, tc: -.04 } };
+BODY.maia = { kind: 'biped', leg: 25, body: 19, hipR: 9.6, chestR: 8.2, neck: 13, neckR: [6, 5], tail: [11, 7.6], arm: 10, armR: 2, stripes: 5, thigh: 6.8, scarf: 1,
+  up: [[-6, -5], [0, -7], [6, -6], [12, -3], [18, -3], [20, 0], [17, 3], [2, 3], [-6, 3]], lo: [[-4, 1], [2, 2], [16, 3], [13, 6], [0, 6]], eye: [1, -5], nose: [15, -2], pose: { lean: .12, neck: .95, ha: .02, ta: .14, tc: .03, nf: [-8, 0], ff: [8, 0], arm: .1 } };
+BODY.thief = { ...BODY.raptor, mask: 1, plume: 1 };
+BODY.queen = { ...BODY.rex, crown: 1, size: 1.16 };
+
+const NEUTRAL = { x: 0, y: 0, lean: 0, neck: 0, ha: 0, jaw: 0, ta: 0, tc: 0, arm: 0, nf: [-8, 0], ff: [8, 0], n1: [0, 0], n2: [0, 0], f1: [0, 0], f2: [0, 0], eye: 0, flip: 0 };
+
+function drawEye(p, S, k, hx, hy, a, mood) {
+  const [ex, ey] = turn(S.eye[0] * k, S.eye[1] * k, a), x = Math.round(hx + ex), y = Math.round(hy + ey), n = k < .75 ? 2 : k > 1.08 ? 4 : 3;
+  if (S.mask) for (let i = -Math.round(6 * k) - 1; i < n + 8 * k; i++) for (let j = 0; j < n; j++) { const c = p.get(x + i, y + j); if (c && c !== 1 && c !== 7) p.set(x + i, y + j, 10); }
+  if (mood === 'x') { for (let i = 0; i < n; i++) { p.set(x + i, y + i, 1); p.set(x + n - 1 - i, y + i, 1); } return; }
+  if (mood === 'shut') { p.rect(x, y + 1, n, 1, 1); return; }
+  p.rect(x, y, n, n, 6); if (S.mask && n === 2) { p.set(x + 1, y + 1, 10); return; } if (mood === 'hurt') { p.rect(x + 1, y + 1, n - 2 || 1, n - 2 || 1, 10); p.rect(x, y - 1, n, 1, 4); return; }
+  p.rect(x + n - 2, y + 1, 2, n - 1, 10); p.rect(x - 1, y - 1, n + 1, 1, 1); if (mood === 'mad') { p.set(x + n - 1, y, 1); p.set(x + n, y, 1); }
+}
+function drawHead(p, S, k, hx, hy, a, jaw, mood) { // body-coloured parts first, details later
+  const T = (pts, r) => pts.map(([x, y]) => { const [u, v] = turn(x * k, y * k, r); return [hx + u, hy + v]; });
+  const lowA = a - jaw * .95, last = S.up.length;
+  p.poly(T(S.lo, lowA), 3);
+  if (jaw > .12) { const m = S.up[last - 2], f = S.up[last - 3], q = S.lo; p.poly([...T([[m[0], m[1] - 1], [f[0] - 2, f[1] - 1]], a), ...T([[q[2][0] - 2, q[2][1] + 1], [q[1][0], q[1][1] + 1]], lowA)], 11); }
+  p.poly(T(S.up, a), 3);
+  return () => {
+    const P = (x, y, r = a) => { const [u, v] = turn(x * k, y * k, r); return [Math.round(hx + u), Math.round(hy + v)]; };
+    if (S.teeth) for (let x = S.teeth[0]; x <= S.teeth[1]; x += 3) { const [u, v] = P(x, (S.up[last - 2][1] + S.up[last - 3][1]) / 2 + (x > 14 && S.sail ? -.5 : 0)); p.rect(u, v, 1, k > .8 ? 2 : 1, 9); if (jaw > .3) { const [m, n] = P(x - 1, 1, lowA); p.rect(m, n, 1, k > .8 ? 2 : 1, 9); } }
+    if (jaw <= .12) for (let x = 1; x < S.up[last - 3][0] - 1; x++) { const [u, v] = P(x, (S.up[last - 2][1] * (1 - x / 24) + S.up[last - 3][1] * x / 24)); if (p.get(u, v) && p.get(u, v) !== 9) p.set(u, v, 1); }
+    const [u, v] = P(...S.nose); p.set(u, v, 1); drawEye(p, S, k, hx, hy, a, mood);
+  };
+}
+
+function drawBiped(sp, q, k) {
+  const S = BODY[sp], W = Math.ceil(168 * k), H = Math.ceil(116 * k), ox = Math.round(80 * k), oy = H - 4, G = () => new Px(W, H), far = G(), back = G(), b = G(), near = G(), out = G();
+  const hip = [ox + (-6 + q.x) * k, oy - (S.leg + q.y) * k], go = (p, a, d) => [p[0] + Math.cos(a) * d * k, p[1] - Math.sin(a) * d * k];
+  const chest = go(hip, q.lean, S.body), nk = go(chest, q.neck, S.neck), mid = go(hip, q.lean, S.body * .5);
+  const leg = (p, f, col, near1) => {
+    const hx = hip[0] + (near1 ? -1 : 3) * k, hy = hip[1] + 2 * k, fx = ox + f[0] * k, fy = oy - f[1] * k, kx = lerp(hx, fx, .42) + 6 * k, ky = lerp(hy, fy, .46), ax = lerp(hx, fx, .8) - 3.5 * k, ay = lerp(hy, fy, .8), t = S.thigh * k;
+    p.limb([[hx, hy, t], [kx, ky, t * .72], [ax, ay, t * .42], [fx, fy - 1.6 * k, t * .36]], col); p.limb([[fx - 1 * k, fy - 1.5 * k, 1.5 * k], [fx + 7 * k * (S.leg / 30), fy - 1.5 * k, 1.5 * k]], col);
+  };
+  const claws = (p, f) => { const x = Math.round(ox + (f[0] + 7 * S.leg / 30) * k), y = Math.round(oy - f[1] * k); p.rect(x, y - 1, k > .7 ? 2 : 1, 1, 9); p.rect(x - 3, y - 1, 1, 1, 9); };
+  leg(far, q.ff, 12, false); far.outline(1); claws(far, q.ff);
+  const arm = (p, col, dx) => { const s = [chest[0] + (-1 + dx) * k, chest[1] + S.chestR * .45 * k], e = go(s, -1.9 + q.arm * 1.35, S.arm * .55), h = go(e, -.55 + q.arm * .95, S.arm * .6), r = S.armR * k; if (S.plume) p.poly([[s[0] - 2 * k, s[1]], [e[0] - 3 * k, e[1] + 6 * k], [h[0], h[1] + 5 * k], [h[0] + 1, h[1]], [s[0] + 2 * k, s[1]]], col === 3 ? 7 : 8); p.limb([[...s, r * 1.15], [...e, r], [...h, r * .8]], col); return h; };
+  arm(far, 12, 4);
+  // tail, body, neck, head
+  let t = go(hip, Math.PI, 2), pts = [[...t, S.tail[1] * k]], ta = q.ta; const spine = [];
+  for (let i = 1; i <= 4; i++) { t = go(t, Math.PI - ta, S.tail[0]); ta += q.tc; pts.push([...t, Math.max(.8, S.tail[1] * (1 - i / 4.3) * k)]); }
+  b.limb(pts, 3); b.limb([[...hip, S.hipR * k], [mid[0], mid[1] + .5 * k, (S.hipR + S.chestR) / 2 * 1.04 * k], [...chest, S.chestR * k]], 3); b.limb([[...chest, S.neckR[0] * k], [...nk, S.neckR[1] * k]], 3);
+  const bl = go(mid, q.lean - Math.PI / 2, S.hipR * .5); b.limb([[bl[0] - 2 * k, bl[1] + 1 * k, S.hipR * .45 * k], [chest[0] + 2 * k, chest[1] + S.chestR * .5 * k, S.chestR * .5 * k]], 5);
+  if (S.plume) { const e = pts[4], d = pts[3], a = Math.atan2(-(e[1] - d[1]), e[0] - d[0]); for (const s of [-.5, 0, .5]) { const f = go(e, a + s, 9); b.limb([[e[0], e[1], 1.4 * k], [...f, 1.5 * k]], 7); } }
+  const fin = drawHead(b, S, k, nk[0], nk[1], q.ha, q.jaw, q.eye);
+  b.shade(3, 4, 2, k > .7 ? 2 : 1, k > .7 ? 3 : 1);
+  if (S.scarf) { const c = go(chest, q.neck, S.neck * .42); b.limb([[...go(c, q.neck + 1.57, S.neckR[0] * .9), 1.7 * k], [...go(c, q.neck - 1.57, S.neckR[0] * .9), 1.9 * k]], 13); }
+  // markings along the back
+  const along = (n, f) => { for (let i = 0; i < n; i++) { const u = i / (n - 1), A = u < .45 ? pts[Math.min(3, Math.floor(u / .45 * 3))] : null, c = u < .45 ? (() => { const v = (1 - u / .45) * 2.6, j = Math.floor(v), w = v - j; return [lerp(pts[j][0], pts[j + 1][0], w), lerp(pts[j][1], pts[j + 1][1], w), lerp(pts[j][2], pts[j + 1][2], w)]; })() : [...go(hip, q.lean, S.body * (u - .45) / .55), S.hipR * k]; f(c, u, A); } };
+  if (S.stripes) along(S.stripes, c => { for (let j = 0; j < 7 * k; j++) { const x = Math.round(c[0]), y = Math.round(c[1] - c[2] + j); if (b.get(x, y) === 3 || b.get(x, y) === 4) { b.set(x, y, 7); if (b.get(x + 1, y)) b.set(x + 1, y, 7); } } });
+  if (S.spots) along(6, (c, u) => { const x = Math.round(c[0]), y = Math.round(c[1] - c[2] * .45 + (u * 60 % 5)); for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) if (b.get(x + i, y + j) === 3) b.set(x + i, y + j, 4); });
+  const H2 = (x, y) => { const [u, v] = turn(x * k, y * k, q.ha); return [nk[0] + u, nk[1] + v]; };
+  if (S.dome) { const c = H2(0, -7); b.ell(c[0], c[1], 7.6 * k, 6.2 * k, 7); const h = H2(-1, -9.5); b.ell(h[0], h[1], 4 * k, 2 * k, 14); for (const [x, y] of [[-7, -4], [-7.5, -1], [-6, 2]]) { const c = H2(x, y); b.ell(c[0], c[1], 1.3 * k, 1.3 * k, 9); } }
+  fin(); b.outline(1);
+  if (S.sail) { const n = 13, P = [], Q = []; for (let i = 0; i <= n; i++) { const u = i / n, c = u < .3 ? [lerp(pts[1][0], hip[0], u / .3), lerp(pts[1][1], hip[1], u / .3)] : go(hip, q.lean, (u - .3) / .7 * (S.body + 4)); P.push(c); Q.push(go(c, q.lean + Math.PI / 2 + (.5 - u) * .35, S.hipR * .6 + S.sail * Math.pow(Math.sin(Math.PI * Math.min(1, u * .94 + .03)), .7))); } back.poly([...Q, ...P.reverse()], 7); P.reverse(); back.shade(7, 14, 8, k > .7 ? 2 : 1, 0); for (let i = 1; i < n; i += 2) back.limb([[...P[i], .5], [lerp(P[i][0], Q[i][0], .86), lerp(P[i][1], Q[i][1], .86), .5]], 8); back.outline(1); }
+  if (S.plume) { const c = H2(-4, -4); back.poly([c, H2(-11, -12), H2(-8, -4), H2(-14, -5), H2(-8, 0), H2(-12, 3), H2(-4, 3)], 7).outline(1); }
+  leg(near, q.nf, 3, true); near.shade(3, 4, 2, 1, k > .7 ? 2 : 1).outline(1); claws(near, q.nf);
+  const an = G(), h = arm(an, 3, 0); an.outline(1); for (let i = 0; i < (S.arm > 8 ? 3 : 2); i++) an.rect(Math.round(h[0] + 1 * k), Math.round(h[1] - 1 + i * 2 * k), S.arm > 8 && k > .7 ? 3 : 1, 1, 9);
+  out.stamp(far).stamp(back).stamp(b).stamp(near).stamp(an);
+  if (S.crown) { const c = H2(1, -11), cr = new Px(20, 14), w = Math.round(12 * k), hh = Math.round(7 * k); cr.poly([[1, hh + 1], [1, 2], [1 + w * .25, hh * .6 + 1], [1 + w * .5, 1], [1 + w * .75, hh * .6 + 1], [1 + w, 2], [1 + w, hh + 1]], 13).outline(1); cr.rect(Math.round(w / 2), hh - 1, 2, 1, 11); out.stamp(cr, Math.round(c[0] - w / 2 - 1), Math.round(c[1] - hh)); }
+  return { px: out, ox, oy, head: nk };
+}
+
+function drawQuad(sp, q, k) {
+  const S = BODY[sp], W = Math.ceil(168 * k), H = Math.ceil(116 * k), ox = Math.round(80 * k), oy = H - 4, G = () => new Px(W, H), far = G(), back = G(), b = G(), near = G(), hd = G(), out = G();
+  const go = (p, a, d) => [p[0] + Math.cos(a) * d * k, p[1] - Math.sin(a) * d * k], R = [ox + (-17 + q.x) * k, oy - (S.rl + q.y) * k - S.r1 * .45 * k], F0 = go(R, q.lean, S.body), F = [F0[0], F0[1]], m = go(R, q.lean, S.body * .5), up = q.lean + Math.PI / 2, M = go(m, up, S.mid), nk = go(F, q.neck + q.lean * .5, S.neck + S.r2 * .55);
+  const leg = (p, top, base, f, col) => { const fx = ox + (base + f[0]) * k, fy = oy - f[1] * k, r = S.legR * k; p.limb([[top[0], top[1] + 3 * k, r * 1.18], [lerp(top[0], fx, .55) + 1.2 * k, lerp(top[1], fy, .55), r * .95], [fx, fy - 3 * k, r * .84]], col); p.rect(Math.round(fx - r * .9), Math.round(fy - 3 * k), Math.round(r * 2.1), Math.round(3 * k), col); };
+  const toes = (p, base, f) => { const r = S.legR * k, x = Math.round(ox + (base + f[0]) * k + r * .5), y = Math.round(oy - f[1] * k) - 1; p.rect(x, y, 2, 1, 9); if (k > .7) p.rect(x - 4, y, 1, 1, 9); };
+  const rb = -17, fb = -17 + S.body;
+  leg(far, [R[0] + 4 * k, R[1]], rb + 6, q.f1, 12); leg(far, [F[0] + 4 * k, F[1]], fb + 5, q.f2, 12); far.outline(1);
+  let t = go(R, Math.PI, 5), pts = [[...t, S.tail[1] * k]], ta = q.ta; for (let i = 1; i <= 4; i++) { t = go(t, Math.PI - ta, S.tail[0]); ta += q.tc; pts.push([...t, Math.max(1, S.tail[1] * (1 - i / (S.armor ? 7 : 4.6)) * k)]); }
+  b.limb(pts, 3); b.limb([[...R, S.r1 * k], [...M, (S.r1 + S.r2) / 2 * 1.05 * k], [...F, S.r2 * k]], 3); b.limb([[...F, S.neckR * 1.1 * k], [...nk, S.neckR * .8 * k]], 3);
+  const bl = go(m, up, -S.r1 * .62); b.ell(bl[0], bl[1], S.body * .48 * k, S.r1 * .36 * k, 5); b.shade(3, 4, 2, k > .7 ? 2 : 1, k > .7 ? 3 : 1);
+  if (S.spots) for (const [u, v] of [[.05, .45], [.25, .7], [.45, .35], [.62, .75], [.82, .45], [.35, 0]]) { const c = go(go(R, q.lean, S.body * u), up, S.r1 * v); b.rect(Math.round(c[0]), Math.round(c[1]), k > .7 ? 2 : 1, k > .7 ? 2 : 1, 7); }
+  if (S.armor) { // a shell of bony plates, side spikes, and the famous club
+    const sh = G(), a = go(R, up, 4), c = go(M, up, 4.5), d = go(F, up, 3.5); sh.limb([[pts[1][0], pts[1][1] - 2 * k, 3.6 * k], [...a, S.r1 * .8 * k], [...c, S.r1 * .86 * k], [...d, S.r2 * .78 * k]], 7); const low = go(m, up, 1.5);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const line = low[1] - Math.tan(q.lean) * (x - low[0]); if (y > line) sh.d[y * W + x] = 0; } sh.shade(7, 9, 8, k > .7 ? 1 : 0, k > .7 ? 2 : 1);
+    for (let i = 0; i < 6; i++) { const c = go(go(R, q.lean, S.body * (i / 5) - 1), up, S.r1 * .55 + (i % 2) * 3); sh.rect(Math.round(c[0]), Math.round(c[1]), k > .7 ? 3 : 2, k > .7 ? 2 : 1, 8); } b.stamp(sh);
+    for (let i = 0; i < 6; i++) { const c = go(go(R, q.lean, S.body * (i / 5.2) - 3), up, 1); b.poly([[c[0], c[1] - 2 * k], [c[0] + 4 * k, c[1] - 1.5 * k], [c[0] - 1 * k, c[1] + 5 * k]], 9); }
+    for (let i = 1; i < 4; i++) back.poly([[pts[i][0] - 2 * k, pts[i][1] - 2 * k], [pts[i][0], pts[i][1] - 8 * k], [pts[i][0] + 3 * k, pts[i][1] - 2 * k]], 9);
+    for (let i = 0; i < 6; i++) { const c = go(go(R, q.lean, S.body * (i / 5)), up, S.r1 * 1.05 + (i > 0 && i < 5 ? 2 : 0)); back.poly([[c[0] - 3 * k, c[1] + 3 * k], [c[0] - 1 * k, c[1] - 4 * k], [c[0] + 3 * k, c[1] + 3 * k]], 9); } back.outline(1);
+    const e = pts[4]; b.ell(e[0] - 3 * k, e[1], 7 * k, 5.6 * k, 14); b.ell(e[0] - 5 * k, e[1] - 2 * k, 3.4 * k, 2 * k, 9); b.ell(e[0] + 1 * k, e[1] + 3 * k, 2.6 * k, 2 * k, 8);
+  }
+  b.outline(1);
+  if (S.plates) { const pl = (c, a, h, w) => back.poly([go(c, a - Math.PI / 2, w), go(go(c, a - Math.PI / 2, w * .8), a, h * .62), go(c, a, h), go(go(c, a + Math.PI / 2, w * .8), a, h * .62), go(c, a + Math.PI / 2, w)], 7);
+    const N = [[pts[2], .9, 7, 3.4], [pts[1], .8, 10, 4.4], [go(R, up, 7), .5, 14, 5.4], [go(M, up, 7), .2, 17, 6.4], [go(go(R, q.lean, S.body * .85), up, 7), -.1, 14, 5.4], [go(F, up, 5), -.4, 10, 4.2], [go(nk, up, 2), -.6, 6, 3]]; N.forEach(([c, a, h, w], i) => pl([c[0], c[1]], up + a * .6, h + 4, w)); back.shade(7, 14, 8, 0, k > .7 ? 5 : 2).outline(1);
+    const sp = G(), e = pts[4], d = pts[3]; for (const [c, a] of [[e, 1.9], [e, 2.5], [d, 1.5], [d, 2.1]]) { const f = go(c, a - q.ta * .6 + .1, 12); sp.limb([[c[0], c[1], 1.7 * k], [...f, .7 * k]], 9); } sp.outline(1); out._sp = sp; }
+  leg(near, R, rb, q.n1, 3); leg(near, F, fb - 1, q.n2, 3); near.shade(3, 4, 2, 1, k > .7 ? 2 : 1).outline(1); toes(near, rb, q.n1); toes(near, fb - 1, q.n2);
+  // the head sits on its own layer, in front
+  const H2 = (x, y) => { const [u, v] = turn(x * k, y * k, q.ha); return [nk[0] + u, nk[1] + v]; }, T = (pts, r = 0) => pts.map(p => H2(...p)), hornL = G();
+  if (S.headKind === 'trike') { hd.poly(T([[-1, -17], [-8, -15], [-13, -8], [-13, 1], [-10, 8], [-3, 10], [3, 3], [3, -10]]), 7); hd.poly(T([[-2, -13], [-7, -11], [-10, -5], [-9, 3], [-4, 6], [0, 0]]), 8); for (const c of [[-1, -17], [-8, -15], [-13, -8], [-13, 1], [-10, 8]]) { const p = H2(...c); hd.ell(p[0], p[1], 1.8 * k, 1.8 * k, 9); } }
+  const fin = drawHead(hd, S, k, nk[0], nk[1], q.ha, q.jaw, q.eye); hd.shade(3, 4, 2, k > .7 ? 2 : 1, k > .7 ? 2 : 1);
+  if (S.headKind === 'trike') { hd.poly(T([[14, -2], [20, 0], [23, 5], [18, 8], [15, 6]]), 9); }
+  if (S.headKind === 'anky') { for (const [a, c] of [[[-4, -5], [-9, -10]], [[-5, 1], [-10, 2]]]) hornL.limb([[...H2(...a), 2 * k], [...H2(...c), .8 * k]], 9); hd.poly(T([[-4, -7], [3, -8], [8, -6], [2, -4], [-4, -4]]), 7); }
+  fin(); hd.outline(1);
+  if (S.headKind === 'trike') { hornL.limb([[...H2(3, -8), 2.1 * k], [...H2(10, -14), 1.6 * k], [...H2(19, -20), .7 * k]], 9).limb([[...H2(14, -2), 1.8 * k], [...H2(17, -9), .8 * k]], 9); } hornL.outline(1);
+  out.stamp(far).stamp(back); if (out._sp) out.stamp(out._sp); out.stamp(b).stamp(near); if (S.headKind === 'anky' || S.headKind === 'plain') out.stamp(hornL).stamp(hd); else out.stamp(hd).stamp(hornL);
+  return { px: out, ox, oy, head: nk };
+}
+
+/* ---------- animations: [frame, pose changes] ---------- */
+const biped = (S) => {
+  const L = S.leg / 30, st = 11 * L;
+  return {
+    idle: [[0, {}], [26, { y: -1.6, neck: .04, ta: .05, arm: .08 }], [52, {}]],
+    walk: [[0, { nf: [st - 2, 0], ff: [-st - 1, 0] }], [8, { y: 1.4, nf: [-1, 0], ff: [0, 7 * L] }], [16, { nf: [-st - 2, 0], ff: [st, 0] }], [24, { y: 1.4, nf: [-1, 7 * L], ff: [0, 0] }], [32, { nf: [st - 2, 0], ff: [-st - 1, 0] }]],
+    jump: [[0, { y: -5, lean: .1 }], [6, { y: 3, lean: .2, nf: [-10, 5], ff: [2, 3], ta: -.25, arm: .5 }], [16, { y: 2, lean: .12, nf: [-3, 13 * L], ff: [9, 15 * L], ta: -.12, arm: .7 }], [40, { y: 0, lean: .02, nf: [-6, 5], ff: [9, 4], ta: .22, arm: .7 }]],
+    block: [[0, {}], [4, { x: -5, y: -7 * L, lean: -.12, neck: -.45, ha: -.35, arm: .75, nf: [-13, 0], ff: [9, 0], ta: .2, eye: 'mad' }], [99, { x: -5, y: -7 * L, lean: -.12, neck: -.45, ha: -.35, arm: .75, nf: [-13, 0], ff: [9, 0], ta: .2, eye: 'mad' }]],
+    hurt: [[0, { x: -4, lean: .28, neck: .55, ha: .5, jaw: .6, arm: .9, ta: -.25, eye: 'hurt' }], [10, { x: -6, lean: .32, neck: .6, ha: .6, jaw: .45, arm: .7, ta: -.2, eye: 'hurt' }], [22, {}]],
+    stun: [[0, { y: -3, neck: -.3, ha: -.3, jaw: .3, eye: 'x' }], [14, { y: -4, x: 3, neck: 0, ha: .1, jaw: .3, eye: 'x' }], [28, { y: -3, x: -3, neck: -.5, ha: -.4, jaw: .3, eye: 'x' }], [42, { y: -3, neck: -.3, ha: -.3, jaw: .3, eye: 'x' }]],
+    fall: [[0, { y: -4, lean: .5, neck: .5, ha: .8, jaw: .6, nf: [4, 8], ff: [14, 10], ta: -.5, arm: 1, eye: 'hurt' }], [16, { y: -6, lean: .8, neck: .7, ha: 1.1, jaw: .5, nf: [10, 14], ff: [18, 18], ta: -.7, arm: 1.2, eye: 'hurt' }]],
+    ko: [[0, { y: -S.leg + S.hipR, x: -4, lean: -.2, neck: -.95, ha: -.05, jaw: .2, nf: [10, 1], ff: [17, 1], ta: -.18, tc: -.04, arm: .6, eye: 'x' }], [6, { y: -S.leg + S.hipR + 3, x: -4, lean: -.16, neck: -.8, ha: .1, jaw: .3, nf: [10, 2], ff: [17, 2], ta: -.1, arm: .8, eye: 'x' }], [12, { y: -S.leg + S.hipR, x: -4, lean: -.2, neck: -.95, ha: -.05, jaw: .15, nf: [10, 1], ff: [17, 1], ta: -.18, tc: -.04, arm: .3, eye: 'x' }]],
+    rise: [[0, { y: -S.leg + S.hipR, x: -4, lean: -.2, neck: -.95, ha: -.05, nf: [10, 1], ff: [15, 1], ta: -.16, eye: 'shut' }], [12, { y: -10 * L, lean: .05, neck: -.4, nf: [-6, 0], ff: [10, 0] }], [22, {}]],
+    win: [[0, {}], [12, { lean: .22, neck: .22, ha: .5, jaw: .8, arm: .9, y: 1 }], [30, { lean: .25, neck: .26, ha: .56, jaw: .65, arm: 1.1, y: 2 }], [44, { lean: .2, neck: .2, ha: .46, jaw: .8, arm: .8 }], [60, {}]],
+    l1: [[0, {}], [3, { x: -3, neck: .2, ha: .22, jaw: .6, eye: 'mad' }], [6, { x: 7, lean: -.16, neck: -.62, ha: -.08, jaw: .65, eye: 'mad' }], [9, { x: 8, lean: -.18, neck: -.66, ha: -.1, eye: 'mad' }], [12, { x: 7, lean: -.16, neck: -.6, ha: -.08 }], [19, {}]],
+    l2: [[0, { x: 4, y: -3, lean: -.2, neck: -.8, ha: -.4, jaw: .3, eye: 'mad' }], [4, { x: 6, y: -4, lean: -.24, neck: -.9, ha: -.45, jaw: .7, eye: 'mad' }], [8, { x: 9, y: 2, lean: .14, neck: -.1, ha: .55, jaw: .5, eye: 'mad' }], [11, { x: 9, y: 2, lean: .16, neck: 0, ha: .6, eye: 'mad' }], [21, {}]],
+    l3: [[0, { x: 2, lean: .2, neck: .3, ha: .3, jaw: .7, eye: 'mad' }], [8, { x: -4, y: -2, lean: .28, neck: .45, ha: .45, jaw: .9, arm: .8, eye: 'mad' }], [11, { x: 12, lean: -.26, neck: -.75, ha: -.2, jaw: .8, nf: [-14, 0], ff: [15, 0], eye: 'mad' }], [14, { x: 13, lean: -.28, neck: -.8, ha: -.25, nf: [-14, 0], ff: [15, 0], eye: 'mad' }], [20, { x: 11, lean: -.2, neck: -.6, ha: -.15, nf: [-14, 0], ff: [15, 0] }], [32, {}]],
+    heavy: [[0, {}], [10, { x: -8, y: -2, lean: .32, neck: .5, ha: .5, jaw: .85, arm: .9, eye: 'mad' }], [16, { x: -9, y: -3, lean: .35, neck: .55, ha: .55, jaw: 1, arm: 1, eye: 'mad' }], [19, { x: 14, lean: -.32, neck: -.85, ha: -.2, jaw: .95, nf: [-17, 0], ff: [18, 0], ta: .15, eye: 'mad' }], [22, { x: 16, lean: -.34, neck: -.88, ha: -.25, nf: [-17, 0], ff: [18, 0], ta: .15, eye: 'mad' }], [31, { x: 14, lean: -.3, neck: -.8, ha: -.2, nf: [-17, 0], ff: [18, 0] }], [46, {}]],
+    airL: [[0, { nf: [-6, 9], ff: [6, 11], jaw: .5 }], [5, { x: 5, lean: -.35, neck: -.7, ha: -.45, jaw: .7, nf: [-12, 12], ff: [2, 14], eye: 'mad' }], [9, { x: 6, lean: -.4, neck: -.75, ha: -.5, nf: [-12, 12], ff: [2, 14], eye: 'mad' }], [24, { nf: [-6, 6], ff: [8, 5] }]],
+    airH: [[0, { y: 6, lean: .3, nf: [-2, 16], ff: [8, 18], arm: 1, jaw: .6, eye: 'mad' }], [7, { y: 4, lean: .42, neck: .2, ha: .1, nf: [12, 3], ff: [19, 5], arm: 1.1, jaw: .7, ta: -.4, eye: 'mad' }], [30, { y: 4, lean: .42, neck: .2, ha: .1, nf: [13, 1], ff: [20, 3], arm: 1.1, jaw: .7, ta: -.4, eye: 'mad' }]],
+    roar: [[0, {}], [10, { x: -5, y: -3, lean: .1, neck: .2, ha: .1, arm: .5, eye: 'mad' }], [16, { x: 3, lean: .1, neck: -.1, ha: .32, jaw: 1, arm: 1, ta: .2, eye: 'mad' }], [20, { x: 4, lean: .08, neck: -.12, ha: .28, jaw: .9, arm: .9, ta: .22, eye: 'mad' }], [24, { x: 3, lean: .1, neck: -.1, ha: .34, jaw: 1, arm: 1, ta: .18, eye: 'mad' }], [40, { x: 3, lean: .1, neck: -.1, ha: .32, jaw: .95, arm: 1, eye: 'mad' }], [46, {}]],
+  };
+};
+const quad = (S) => {
+  const low = -(S.rl - 4), wk = (a, b, c, d) => ({ n1: a, n2: b, f1: c, f2: d });
+  const splay = { n1: [-7, 0], n2: [9, 0], f1: [-9, 0], f2: [10, 0] };
+  return {
+    idle: [[0, {}], [28, { y: -1.4, ha: .04, neck: -.05, ta: .06 }], [56, {}]],
+    walk: [[0, wk([5, 0], [-5, 0], [-5, 0], [5, 0])], [8, { y: 1, ...wk([0, 0], [0, 5], [0, 5], [0, 0]) }], [16, wk([-5, 0], [5, 0], [5, 0], [-5, 0])], [24, { y: 1, ...wk([0, 5], [0, 0], [0, 0], [0, 5]) }], [32, wk([5, 0], [-5, 0], [-5, 0], [5, 0])]],
+    run: [[0, { y: 2, lean: .06, ...wk([-9, 5], [9, 7], [-5, 3], [12, 5]) }], [6, { y: -1, lean: -.05, ...wk([7, 0], [-6, 2], [10, 0], [-3, 1]) }], [12, { y: 2, lean: .06, ...wk([-9, 5], [9, 7], [-5, 3], [12, 5]) }]],
+    jump: [[0, { y: -4 }], [6, { y: 4, lean: .3, ...wk([-3, 2], [4, 10], [-1, 1], [6, 11]), ta: -.2 }], [18, { y: 3, lean: .06, ...wk([4, 10], [-3, 9], [6, 11], [-1, 10]) }], [40, { y: 1, lean: -.14, ...wk([-3, 7], [3, 3], [-4, 8], [4, 4]), ta: .25 }]],
+    block: [[0, {}], [4, { x: -4, y: -4, lean: -.06, neck: -.45, ha: -.4, ...splay, eye: 'mad' }], [99, { x: -4, y: -4, lean: -.06, neck: -.45, ha: -.4, ...splay, eye: 'mad' }]],
+    hurt: [[0, { x: -5, lean: .16, neck: .4, ha: .45, jaw: .6, ta: -.2, n2: [3, 4], f2: [5, 5], eye: 'hurt' }], [10, { x: -7, lean: .18, neck: .45, ha: .5, jaw: .5, ta: -.15, n2: [2, 3], f2: [4, 4], eye: 'hurt' }], [22, {}]],
+    stun: [[0, { y: -3, neck: -.3, ha: -.25, jaw: .3, eye: 'x', ...splay }], [14, { y: -4, x: 3, neck: -.1, ha: .1, jaw: .3, eye: 'x', ...splay }], [28, { y: -3, x: -3, neck: -.4, ha: -.35, jaw: .3, eye: 'x', ...splay }], [42, { y: -3, neck: -.3, ha: -.25, jaw: .3, eye: 'x', ...splay }]],
+    fall: [[0, { y: 2, lean: .4, neck: .3, ha: .5, jaw: .6, ...wk([2, 6], [8, 12], [4, 7], [11, 14]), ta: -.4, eye: 'hurt' }], [16, { y: 0, lean: .7, neck: .4, ha: .6, jaw: .5, ...wk([6, 8], [4, 24], [9, 9], [8, 26]), ta: -.6, eye: 'hurt' }]],
+    ko: [[0, { y: low, neck: -.35, ha: -.12, jaw: .25, eye: 'x', n1: [-9, 0], n2: [11, 0], f1: [-11, 0], f2: [13, 0], ta: -.1, tc: -.06 }], [6, { y: low + 3, neck: -.25, ha: 0, jaw: .35, eye: 'x', n1: [-9, 1], n2: [11, 1], f1: [-11, 1], f2: [13, 1], ta: 0 }], [12, { y: low, neck: -.35, ha: -.12, jaw: .2, eye: 'x', n1: [-9, 0], n2: [11, 0], f1: [-11, 0], f2: [13, 0], ta: -.1, tc: -.06 }]],
+    rise: [[0, { y: low, neck: -.35, ha: -.12, eye: 'shut', n1: [-9, 0], n2: [11, 0], f1: [-11, 0], f2: [13, 0] }], [12, { y: low * .5, lean: .1, neck: -.1, ...splay }], [22, {}]],
+    win: [[0, {}], [12, { lean: .42, neck: .1, ha: .35, jaw: .7, n2: [6, 17], f2: [9, 21], ta: -.3, y: -1 }], [30, { lean: .46, neck: .12, ha: .4, jaw: .5, n2: [8, 20], f2: [10, 17], ta: -.25, y: -1 }], [44, { lean: .42, neck: .1, ha: .35, jaw: .7, n2: [6, 17], f2: [9, 21], ta: -.3, y: -1 }], [60, {}]],
+    l1: [[0, {}], [3, { x: -3, neck: .1, ha: -.2, eye: 'mad' }], [6, { x: 9, lean: -.05, neck: -.1, ha: -.12, jaw: .4, n2: [6, 0], f2: [6, 0], eye: 'mad' }], [10, { x: 10, lean: -.05, neck: -.12, ha: -.12, n2: [6, 0], f2: [6, 0], eye: 'mad' }], [20, {}]],
+    l2: [[0, { x: 4, y: -3, neck: -.5, ha: -.5, eye: 'mad' }], [4, { x: 5, y: -4, lean: -.08, neck: -.6, ha: -.6, eye: 'mad' }], [8, { x: 9, y: 1, lean: .14, neck: .3, ha: .55, jaw: .4, n2: [6, 4], f2: [8, 5], eye: 'mad' }], [12, { x: 9, y: 1, lean: .15, neck: .35, ha: .6, n2: [6, 5], f2: [8, 6], eye: 'mad' }], [22, {}]],
+    l3: [[0, { lean: .2, neck: .2, ha: .2, n2: [4, 8], f2: [6, 9], eye: 'mad' }], [8, { x: -2, lean: .4, neck: .2, ha: .25, jaw: .6, n2: [6, 18], f2: [9, 21], ta: -.2, eye: 'mad' }], [12, { x: 9, y: -2, lean: -.12, neck: -.35, ha: -.3, jaw: .3, n2: [9, 0], f2: [12, 0], eye: 'mad' }], [20, { x: 8, y: -3, lean: -.12, neck: -.35, ha: -.25, n2: [9, 0], f2: [12, 0] }], [33, {}]],
+    airL: [[0, { ...wk([3, 8], [-2, 8], [5, 9], [0, 9]) }], [5, { x: 6, lean: -.2, neck: -.3, ha: -.35, jaw: .5, ...wk([-5, 9], [2, 7], [-3, 10], [5, 8]), eye: 'mad' }], [10, { x: 6, lean: -.22, neck: -.3, ha: -.35, ...wk([-5, 9], [2, 7], [-3, 10], [5, 8]), eye: 'mad' }], [24, { ...wk([0, 6], [0, 5], [2, 7], [2, 6]) }]],
+    airH: [[0, { y: 5, lean: .2, ...wk([4, 13], [-3, 14], [6, 14], [-1, 15]), jaw: .5, eye: 'mad' }], [7, { y: 2, lean: 0, neck: -.1, ha: .1, ...wk([-3, -2], [3, -2], [-1, -1], [6, -1]), jaw: .6, ta: .4, eye: 'mad' }], [30, { y: 2, lean: 0, neck: -.1, ha: .1, ...wk([-3, -2], [3, -2], [-1, -1], [6, -1]), jaw: .6, ta: .4, eye: 'mad' }]],
+    roar: [[0, {}], [10, { x: -4, y: -4, lean: -.06, neck: -.3, ha: -.3, eye: 'mad', ...splay }], [16, { x: 2, lean: .1, neck: .15, ha: .4, jaw: .9, eye: 'mad', ...splay }], [22, { x: 3, lean: .1, neck: .12, ha: .34, jaw: .8, eye: 'mad', ...splay }], [40, { x: 2, lean: .1, neck: .15, ha: .4, jaw: .9, eye: 'mad', ...splay }], [46, {}]],
+  };
+};
+// each fighter's own moves replace the shared ones
+const tailWhip = (lo, hi) => [[0, {}], [8, { x: 3, ta: hi, tc: .12, neck: -.2, eye: 'mad' }], [14, { x: 5, ta: hi + .15, tc: .16, neck: -.25, eye: 'mad' }], [15, { flip: 1, x: -2, ta: hi, tc: .1, eye: 'mad' }], [18, { flip: 1, x: -8, y: -2, ta: lo, tc: 0, eye: 'mad' }], [22, { flip: 1, x: -9, y: -3, ta: lo - .06, tc: -.02, eye: 'mad' }], [31, { flip: 1, x: -6, y: -2, ta: lo, tc: 0 }], [32, { x: 2, ta: .3 }], [44, {}]];
+const OWN = {
+  raptor: {
+    heavy: [[0, {}], [6, { y: -7, lean: .1, nf: [-10, 0], ff: [5, 0], arm: .9, eye: 'mad' }], [10, { y: 4, lean: .4, nf: [-4, 9], ff: [6, 12], arm: 1.2, jaw: .4, eye: 'mad' }], [13, { y: 7, x: 2, lean: .62, neck: .2, ha: .1, nf: [23, 13], ff: [15, 7], arm: 1.3, jaw: .6, ta: -.45, eye: 'mad' }], [24, { y: 6, x: 2, lean: .6, neck: .2, ha: .1, nf: [23, 11], ff: [15, 5], arm: 1.3, jaw: .6, ta: -.42, eye: 'mad' }], [30, { y: -5, lean: .1 }], [40, {}]],
+    dash: [[0, { lean: -.2, neck: -.65, ha: -.05, jaw: .5, y: -4, nf: [12, 2], ff: [-14, 6], arm: 1.5, ta: .15, eye: 'mad' }], [4, { lean: -.22, neck: -.7, ha: -.05, jaw: .7, y: -3, nf: [-12, 6], ff: [12, 2], arm: 1.8, ta: .18, eye: 'mad' }], [8, { lean: -.2, neck: -.65, ha: -.05, jaw: .5, y: -4, nf: [12, 2], ff: [-14, 6], arm: 1.5, ta: .15, eye: 'mad' }]],
+  },
+  pachy: {
+    heavy: [[0, {}], [10, { x: -8, y: -4, lean: .15, neck: .15, ha: .1, arm: .5, nf: [-12, 0], ff: [4, 0], eye: 'mad' }], [14, { x: -9, y: -5, lean: 0, neck: -.5, ha: -.5, arm: .5, nf: [-14, 0], ff: [4, 0], eye: 'mad' }], [17, { x: 12, y: -3, lean: -.3, neck: -1.15, ha: -.85, nf: [-18, 0], ff: [14, 0], ta: .3, eye: 'mad' }], [22, { x: 14, y: -3, lean: -.32, neck: -1.2, ha: -.9, nf: [-18, 0], ff: [14, 0], ta: .32, eye: 'mad' }], [28, { x: 11, y: -2, lean: -.25, neck: -1, ha: -.7, nf: [-16, 0], ff: [13, 0] }], [42, {}]],
+    l3: [[0, { x: -2, neck: .2, ha: .2, eye: 'mad' }], [7, { x: -4, lean: .2, neck: .35, ha: .3, eye: 'mad' }], [10, { x: 9, lean: -.2, neck: -.9, ha: -.7, nf: [-13, 0], ff: [12, 0], eye: 'mad' }], [18, { x: 9, lean: -.2, neck: -.9, ha: -.7, nf: [-13, 0], ff: [12, 0], eye: 'mad' }], [30, {}]],
+    dive: [[0, { y: 4, lean: -.75, neck: -1.65, ha: -1.35, nf: [-24, 20], ff: [-18, 24], ta: .8, arm: -.4, eye: 'mad' }], [6, { y: 4, lean: -.8, neck: -1.7, ha: -1.4, nf: [-26, 22], ff: [-20, 26], ta: .85, arm: -.5, eye: 'mad' }], [12, { y: 4, lean: -.75, neck: -1.65, ha: -1.35, nf: [-24, 20], ff: [-18, 24], ta: .8, arm: -.4, eye: 'mad' }]],
+  },
+  spino: {
+    l1: [[0, {}], [3, { x: -2, arm: 1.4, eye: 'mad' }], [6, { x: 7, lean: -.06, neck: -.2, arm: 1.75, jaw: .3, eye: 'mad' }], [10, { x: 8, lean: -.08, neck: -.25, arm: .5, eye: 'mad' }], [20, {}]],
+    heavy: [[0, {}], [9, { x: -6, lean: .25, neck: .2, ha: .2, arm: 2.3, jaw: .5, eye: 'mad' }], [14, { x: -7, lean: .28, neck: .22, ha: .25, arm: 2.5, jaw: .7, eye: 'mad' }], [17, { x: 11, lean: -.1, neck: -.3, arm: 1.5, nf: [-15, 0], ff: [16, 0], eye: 'mad' }], [20, { x: 12, y: -3, lean: -.2, neck: -.4, ha: -.1, arm: -.1, nf: [-15, 0], ff: [16, 0], eye: 'mad' }], [25, { x: 9, lean: .1, neck: 0, arm: 2.2, jaw: .6, nf: [-13, 0], ff: [16, 0], eye: 'mad' }], [28, { x: 16, y: -2, lean: -.22, neck: -.5, ha: -.1, jaw: .4, arm: 1, nf: [-17, 0], ff: [18, 0], eye: 'mad' }], [31, { x: 16, y: -3, lean: -.24, neck: -.5, ha: -.1, arm: -.2, nf: [-17, 0], ff: [18, 0], eye: 'mad' }], [50, {}]],
+  },
+  cera: {
+    heavy: [[0, {}], [10, { x: -8, y: -3, lean: -.05, neck: -.3, ha: -.3, n1: [-5, 0], n2: [-2, 5], eye: 'mad' }], [16, { x: -9, y: -4, lean: -.08, neck: -.4, ha: -.42, n1: [-7, 0], f1: [-5, 0], eye: 'mad' }], [19, { x: 5, y: 0, lean: -.06, neck: -.35, ha: -.34, n1: [-9, 4], n2: [9, 5], f1: [-5, 2], f2: [12, 3], eye: 'mad' }], [23, { x: 5, y: -1, lean: -.06, neck: -.35, ha: -.34, n1: [7, 0], n2: [-6, 1], f1: [9, 0], f2: [-3, 0], eye: 'mad' }], [27, { x: 5, y: 0, lean: -.06, neck: -.35, ha: -.34, n1: [-9, 4], n2: [9, 5], f1: [-5, 2], f2: [12, 3], eye: 'mad' }], [31, { x: 6, y: 0, lean: .1, neck: .2, ha: .35, n1: [3, 0], n2: [4, 2], f1: [5, 0], f2: [6, 2], eye: 'mad' }], [48, {}]],
+    charge: [[0, { x: 4, y: 1, lean: -.05, neck: -.35, ha: -.36, n1: [-10, 5], n2: [10, 6], f1: [-6, 3], f2: [13, 4], eye: 'mad', jaw: .4 }], [5, { x: 4, y: -2, lean: -.07, neck: -.4, ha: -.4, n1: [8, 0], n2: [-7, 2], f1: [11, 0], f2: [-4, 1], eye: 'mad', jaw: .4 }], [10, { x: 4, y: 1, lean: -.05, neck: -.35, ha: -.36, n1: [-10, 5], n2: [10, 6], f1: [-6, 3], f2: [13, 4], eye: 'mad', jaw: .4 }]],
+  },
+  anky: {
+    heavy: tailWhip(-.02, .85),
+    spin: [[0, { ta: 0, tc: 0, y: -1, neck: -.3, eye: 'mad' }], [4, { flip: 1, ta: .02, tc: 0, y: -1, neck: -.3, eye: 'mad' }], [8, { ta: 0, tc: 0, y: -1, neck: -.3, eye: 'mad' }]],
+    block: [[0, {}], [4, { y: -7, neck: -.4, ha: -.35, n1: [-7, 0], n2: [8, 0], f1: [-8, 0], f2: [9, 0], ta: -.15, eye: 'shut' }], [99, { y: -7, neck: -.4, ha: -.35, n1: [-7, 0], n2: [8, 0], f1: [-8, 0], f2: [9, 0], ta: -.15, eye: 'shut' }]],
+  },
+  stego: {
+    heavy: tailWhip(.02, .8),
+    fling: [[0, { x: 2, ta: .7, tc: .1, eye: 'mad' }], [6, { flip: 1, x: -5, ta: .15, tc: 0, y: -2, eye: 'mad' }], [10, { flip: 1, x: -6, ta: .05, tc: 0, y: -2, eye: 'mad' }], [14, { flip: 1, x: -2, ta: .7, tc: .12, eye: 'mad' }]],
+  },
+  queen: {
+    heavy: [[0, {}], [12, { x: -5, y: 4, lean: .3, neck: .4, ha: .4, jaw: .6, nf: [-8, 0], ff: [10, 17], arm: .9, eye: 'mad' }], [18, { x: -5, y: 5, lean: .33, neck: .45, ha: .45, jaw: .8, nf: [-8, 0], ff: [12, 20], arm: 1, eye: 'mad' }], [21, { x: 5, y: -5, lean: -.12, neck: -.4, ha: -.1, jaw: .9, nf: [-12, 0], ff: [16, 0], eye: 'mad' }], [32, { x: 4, y: -4, lean: -.1, neck: -.35, ha: -.05, jaw: .4, nf: [-12, 0], ff: [16, 0], eye: 'mad' }], [50, {}]],
+  },
+};
+OWN.brach = { stomp: [[0, {}], [9, { lean: .3, n2: [6, 17], f2: [8, 19], ta: -.25, eye: 'mad' }], [15, { lean: .34, n2: [6, 20], f2: [8, 22], ta: -.3, eye: 'mad' }], [19, { lean: -.05, y: -2, neck: -.12, jaw: .4, eye: 'mad' }], [27, { lean: -.04, y: -2, neck: -.1 }], [40, {}]] };
+OWN.thief = OWN.raptor;
+const ANIM = {}; for (const k in BODY) ANIM[k] = { ...(BODY[k].kind === 'biped' ? biped(BODY[k]) : quad(BODY[k])), ...(OWN[k] || {}) };
+ANIM.queen.heavy = OWN.queen.heavy;
+
+const ADD = new Set(['lean', 'neck', 'ha', 'ta', 'tc', 'arm']); // these add to the standing pose; the rest replace it
+function poseAt(sp, name, f, loop) {
+  const keys = ANIM[sp][name] || ANIM[sp].idle, end = keys[keys.length - 1][0], base = { ...NEUTRAL, ...BODY[sp].pose };
+  f = loop ? f % end : Math.min(f, end); let i = 0; while (i < keys.length - 1 && keys[i + 1][0] <= f) i++;
+  const A = keys[i][1], B = (keys[i + 1] || keys[i])[1], t0 = keys[i][0], t1 = (keys[i + 1] || keys[i])[0], u = t1 > t0 ? (f - t0) / (t1 - t0) : 0, w = u * u * (3 - 2 * u), full = (K, p) => K in p ? (ADD.has(K) ? base[K] + p[K] : p[K]) : base[K], q = {};
+  for (const K in base) { const a = full(K, A), b = full(K, B); q[K] = K === 'eye' || K === 'flip' ? a : Array.isArray(a) ? [lerp(a[0], b[0], w), lerp(a[1], b[1], w)] : lerp(a, b, w); }
+  return q;
+}
+const frameCache = new Map();
+function frameOf(sp, coat, name, f, size, loop) { // one finished picture, drawn once and remembered
+  const end = ANIM[sp][name][ANIM[sp][name].length - 1][0], step = 2, n = Math.floor((loop ? f % end : Math.min(f, end)) / step), id = sp + coat + name + n + '|' + size; let r = frameCache.get(id);
+  if (!r) { const q = poseAt(sp, name, n * step, loop), k = size * (BODY[sp].size || 1), d = (BODY[sp].kind === 'biped' ? drawBiped : drawQuad)(sp, q, k); r = { cv: d.px.bake(PAINT[sp][coat]), ox: d.ox, oy: d.oy, flip: !!q.flip, head: d.head }; frameCache.set(id, r); if (frameCache.size > 3200) frameCache.delete(frameCache.keys().next().value); }
+  return r;
+}
+
+/* ---------- flying dinosaurs' cousins: pteranodons (flap goes from -1 to 1) ---------- */
+const WING_PAINT = [paint('#1e1a30', '#4a5a94', '#6c84c8', '#a4bcf0', '#eef2ff', '#ff8a4a', '#c4582c', '#36446e'), paint('#2a1020', '#8a2f5a', '#c44a80', '#f088ac', '#ffe4ea', '#ffd34d', '#c98a26', '#6a2246'), paint('#22160c', '#7a5a34', '#a88450', '#d8b67c', '#fbecc8', '#d8402c', '#942a1e', '#5a4226'), paint('#14161e', '#4a4450', '#6e6678', '#9c92a8', '#d8d0dc', '#8a3a3a', '#5e2628', '#3a3440')];
+const wingCache = {};
+function pteraFrame(coat, flap, k) {
+  const f = Math.round(flap * 3) / 3, id = coat + '|' + f + '|' + k; if (wingCache[id]) return wingCache[id];
+  const W = Math.ceil(120 * k), H = Math.ceil(96 * k), ox = Math.round(56 * k), oy = Math.round(50 * k), G = () => new Px(W, H), far = G(), b = G(), near = G(), P = a => a.map(([x, y]) => [ox + x * k, oy + y * k]), up = -f * 30;
+  const wing = (dx, c, s) => [[9 + dx, -3], [-1 + dx, -5 + up * .55 * s], [-15 + dx, up * s], [-21 + dx, up * s + 5], [-13 + dx, up * .6 * s + 9], [-5 + dx, up * .2 * s + 9]];
+  far.poly(P(wing(6, 12, .86)), 12).outline(1); b.limb([[ox - 14 * k, oy + 3 * k, 1.6 * k], [ox - 4 * k, oy + 1 * k, 4.6 * k], [ox + 8 * k, oy - 1 * k, 4 * k], [ox + 15 * k, oy - 6 * k, 2.6 * k]], 3); b.poly(P([[14, -10], [20, -10], [36, -4], [37, -2], [20, -3], [14, -3]]), 3); b.poly(P([[17, -10], [4, -19], [2, -17], [13, -6]]), 7); b.poly(P([[24, -8], [36, -4], [37, -2], [24, -3]]), 9); b.limb([[ox - 10 * k, oy + 5 * k, 1.1 * k], [ox - 18 * k, oy + 7 * k, .8 * k]], 3); b.shade(3, 4, 2, 1, 1);
+  const e = P([[18, -8]])[0]; b.rect(Math.round(e[0]), Math.round(e[1]), 2, 2, 6); b.set(Math.round(e[0]) + 1, Math.round(e[1]), 10); b.set(Math.round(e[0]) + 1, Math.round(e[1]) + 1, 10); b.outline(1); near.poly(P(wing(0, 3, 1)), 3); near.shade(3, 4, 2, 1, 2); near.outline(1);
+  const out = G().stamp(far).stamp(b).stamp(near); return wingCache[id] = { cv: out.bake(WING_PAINT[coat]), ox, oy, flip: false };
+}
+
+/* ============================================================
+   3. DEFENDERS, THIEVES, AND MAPS: the easy part to tweak
+   dmg = damage, rate = seconds between attacks, range = pixels (a tile is 16)
+   ============================================================ */
+const T = 16, MW = 25, MH = 12;
+
+const DEFENDERS = {
+  raptor: { name: 'Velociraptor', job: 'Quick bites', sp: 'raptor', cost: 50, fact: 'Velociraptors had feathers, just like birds.',
+    lv: [{ dmg: 9, rate: .62, range: 46 }, { cost: 45, dmg: 14, rate: .56, range: 48 }],
+    evo: [{ name: 'Pack Leader', tip: 'Two raptors attack at double speed', cost: 120, dmg: 18, rate: .3, range: 52, pack: true }, { name: 'Feather Flinger', tip: 'Throws sharp feathers far, even at flyers', cost: 120, dmg: 20, rate: .55, range: 98, shot: 'feather', air: true }] },
+  stego: { name: 'Stegosaurus', job: 'Hits everything near', sp: 'stego', cost: 80, fact: 'Its back plates may have helped it show off or cool down.',
+    lv: [{ dmg: 11, rate: 1.25, range: 44, area: true }, { cost: 70, dmg: 18, rate: 1.2, range: 47, area: true }],
+    evo: [{ name: 'Spike Launcher', tip: 'Shoots spikes that go through thieves', cost: 150, dmg: 24, rate: .85, range: 112, shot: 'spike', pierce: 4, air: true }, { name: 'Thorn Tank', tip: 'Huge tail swings that knock thieves back', cost: 150, dmg: 36, rate: 1.15, range: 58, area: true, push: 10 }] },
+  brach: { name: 'Brachiosaurus', job: 'Stomps to slow thieves', sp: 'brach', cost: 90, fact: 'Brachiosaurus was about as tall as a four-story building.',
+    lv: [{ dmg: 5, rate: 1.9, range: 58, area: true, slow: .45, slowFor: 1.8 }, { cost: 70, dmg: 9, rate: 1.8, range: 64, area: true, slow: .52, slowFor: 2 }],
+    evo: [{ name: 'Quake Maker', tip: 'Every stomp stuns the thieves', cost: 150, dmg: 22, rate: 2.1, range: 68, area: true, slow: .5, slowFor: 2.2, stun: .9 }, { name: 'Lookout', tip: 'Defenders close by see farther and attack faster', cost: 140, dmg: 12, rate: 1.8, range: 72, area: true, slow: .55, slowFor: 2.2, aura: true }] },
+  ptera: { name: 'Pteranodon', job: 'Dive-bombs, great vs flyers', sp: 'ptera', cost: 110, fact: 'Pteranodon was a flying reptile, not a dinosaur.',
+    lv: [{ dmg: 30, rate: 1.9, range: 104, dive: 1, air: true }, { cost: 85, dmg: 46, rate: 1.75, range: 112, dive: 1, air: true }],
+    evo: [{ name: 'Sky Flock', tip: 'Three pteranodons dive at once', cost: 180, dmg: 40, rate: 1.7, range: 118, dive: 3, air: true }, { name: 'Rock Bomber', tip: 'Drops boulders that hit a whole group', cost: 180, dmg: 62, rate: 1.9, range: 124, dive: 1, air: true, splash: 30 }] },
+  cera: { name: 'Triceratops', job: 'Shoves thieves back', sp: 'cera', cost: 100, fact: 'Triceratops means "three-horned face."',
+    lv: [{ dmg: 18, rate: 1.8, range: 42, push: 32, hits: 3 }, { cost: 80, dmg: 30, rate: 1.7, range: 44, push: 40, hits: 3 }],
+    evo: [{ name: 'Stampede', tip: 'Sends a charging herd down the trail', cost: 170, dmg: 42, rate: 1.6, range: 46, push: 44, hits: 4, herd: 8 }, { name: 'Thunder Frill', tip: 'Shoves stun every thief they hit', cost: 170, dmg: 54, rate: 1.6, range: 50, push: 40, hits: 6, stun: 1.1 }] },
+  anky: { name: 'Ankylosaurus', job: 'One mighty club hit', sp: 'anky', cost: 120, fact: 'Its name means "fused lizard," for its joined-up bones.',
+    lv: [{ dmg: 58, rate: 1.75, range: 42, crush: true }, { cost: 95, dmg: 92, rate: 1.7, range: 44, crush: true }],
+    evo: [{ name: 'Meteor Club', tip: 'Smashes make a fiery blast', cost: 190, dmg: 120, rate: 1.65, range: 48, crush: true, splash: 32 }, { name: 'Boss Breaker', tip: 'Triple damage to bosses and tough thieves', cost: 190, dmg: 150, rate: 1.6, range: 48, crush: true, vsBig: 3 }] },
+  rex: { name: 'T. Rex', job: 'The biggest bite of all', sp: 'rex', cost: 220, fact: 'A T. rex tooth was about as long as a banana.',
+    lv: [{ dmg: 105, rate: 1.5, range: 52 }, { cost: 170, dmg: 165, rate: 1.45, range: 54 }],
+    evo: [{ name: "King's Roar", tip: 'A roar now and then sends thieves running', cost: 280, dmg: 210, rate: 1.4, range: 58, roar: 8 }, { name: 'Mega Jaw', tip: 'Gobbles up any weak thief in one bite', cost: 280, dmg: 290, rate: 1.35, range: 60, gobble: .3 }] },
+};
+const DORDER = ['raptor', 'stego', 'brach', 'ptera', 'cera', 'anky', 'rex'];
+const TEAMS = [ // pairs that help each other when they stand close together
+  { a: 'raptor', b: 'raptor', name: 'Raptor Pack', tip: 'attack 25% faster', rate: .8 },
+  { a: 'stego', b: 'anky', name: 'Tail Team', tip: 'hit 25% harder', dmg: 1.25 },
+  { a: 'brach', b: 'ptera', name: 'High Perch', tip: 'see 25% farther', range: 1.25 },
+  { a: 'cera', b: 'rex', name: 'Old Rivals', tip: 'hit 25% harder', dmg: 1.25 },
+  { a: 'stego', b: 'cera', name: 'Leaf Lovers', tip: 'attack 20% faster', rate: .83 },
+];
+
+const THIEVES = { // coat is the colour set in the thief paint list
+  s: { name: 'Sneak',    coat: 0, hp: 30,  speed: 27, pay: 6,  tip: 'A plain old egg thief.' },
+  b: { name: 'Bolt',     coat: 1, hp: 26,  speed: 50, pay: 7,  tip: 'Super fast! Slow him down.' },
+  r: { name: 'Rocko',    coat: 2, hp: 105, speed: 19, pay: 13, armor: 5, big: true, size: .5, tip: 'Tough hide. Small bites barely hurt him.' },
+  h: { name: 'Shade',    coat: 3, hp: 46,  speed: 28, pay: 10, hidden: true, tip: 'Invisible until something gets close.' },
+  l: { name: 'Lulla',    coat: 4, hp: 74,  speed: 23, pay: 13, sing: 5.5, tip: 'Her lullaby puts defenders to sleep.' },
+  g: { name: 'Slinger',  coat: 5, hp: 66,  speed: 24, pay: 13, sling: 4.2, tip: 'Throws rocks that stun your team.' },
+  f: { name: 'Glider',   wing: 3, hp: 34,  speed: 31, pay: 9,  fly: true, tip: 'Flies over everything, straight to the nest.' },
+  o: { name: 'Goldie',   coat: 6, hp: 120, speed: 42, pay: 60, tip: 'Rare and rich. Catch her for lots of amber!' },
+  X: { name: 'Spinosaurus', sp: 'spino', coat: 0, hp: 1150, speed: 12.5, pay: 140, armor: 6, big: true, boss: true, size: .62, grabs: 3, roar: 7, tip: 'The boss! He grabs three eggs at once.' },
+  Q: { name: 'King Spino', sp: 'spino', coat: 1, hp: 1750, speed: 12, pay: 300, armor: 9, big: true, boss: true, size: .78, grabs: 4, roar: 6, tip: 'The biggest thief of all time.' },
+};
+
+/* Map key:  .  open ground (build here)   T  tree   #  rock   ~  water or lava   *  flowers
+   routes are corner points in tiles; trails are two tiles wide. The last point is the nest.
+   stages say which routes are open, and from which wave. Waves: letter + how many + :seconds apart */
+const MAPS = [
+  { name: 'Fern Valley', look: 0, hard: .85, amber: 160, unlock: 2, tip: 'Tap a dinosaur below, then tap open ground beside the trail.',
+    routes: { a: [[-1, 3], [20, 3], [20, 9], [6, 9]] }, stages: [{ wave: 1, open: 'a' }],
+    waves: ['s6:1.5', 's9:1.2', 's6:1 b3:1', 's10:.9 b3:.9', 'r3:2.6 s6:1', 'b10:.7', 's14:.7 r2:2', 'r5:1.8 b6:.7', 's18:.5 r3:1.6 o1', 'X1 s10:1.2'],
+    grid: `
+T..*......T.......*....TT
+.........................
+.........................
+.........................
+..T......................
+.............*......T....
+.....*.........#.........
+.........................
+T......................T.
+TT.....................T.
+T........................
+TT....T......*....T....TT` },
+  { name: 'River Bend', look: 0, hard: 1.1, amber: 180, unlock: 3, tip: 'The river will flood partway through. The middle is a safe bet.',
+    routes: { a: [[-1, 6], [4, 6], [4, 2], [20, 2], [20, 6]], b: [[-1, 6], [4, 6], [4, 10], [20, 10], [20, 6]] },
+    stages: [{ wave: 1, open: 'a' }, { wave: 4, open: 'b', cover: 'water', say: 'The river floods! The thieves go around.' }, { wave: 8, open: 'ab', say: 'The flood is over. Both trails are open!' }],
+    waves: ['s8:1.1', 's8:.9 b3:.8', 'r3:2 s6:.9', 's12:.7 b4:.8', 'b8:.6 r3:1.8', 'h6:1.3 s6:.8', 'r5:1.6 h5:1.1', 's20:.45 b6:.7', 'r6:1.4 h8:.9 o1', 'X1 b8:1.4 s10:.9'],
+    grid: `
+TT.....*.........T......T
+.........................
+.........................
+.........................
+.......T..........#......
+.........................
+..........*..............
+#........................
+........#.......T........
+.........................
+.........................
+T......*.....T........*TT` },
+  { name: 'Red Canyon', look: 1, hard: 1.22, amber: 210, unlock: 4, tip: 'Gliders fly over the walls. Pteranodons can catch them.',
+    routes: { a: [[-1, 2], [12, 2], [12, 6], [4, 6], [4, 10], [21, 10]], c: [[19, -1], [19, 6], [16, 6], [16, 10], [21, 10]] },
+    stages: [{ wave: 1, open: 'a' }, { wave: 5, open: 'ac', say: 'Rockslide! A new trail opens up top.' }],
+    waves: ['s10:.9', 'f4:1.4 s6:.9', 'b8:.7 r2:2', 'f6:1.1 r4:1.6', 's16:.6 b6:.7', 'h8:1 f5:1.1', 'r8:1.3 f6:1', 'b14:.45 h6:.9 o1', 'r8:1.1 f10:.8 s10:.6', 'X1 f8:1.3 r6:1.8'],
+    grid: `
+##.....#......#......##.#
+.........................
+.........................
+.........................
+....#...........*......#.
+.........................
+.........................
+#.......*................
+.........................
+.......................#.
+.........................
+##...#......#........####` },
+  { name: 'Geyser Flats', look: 3, hard: 1.6, amber: 230, unlock: 5, tip: 'Geysers blast any thief standing on them. Slow thieves get hit more!',
+    routes: { a: [[-1, 10], [9, 10], [9, 6], [3, 6], [3, 2], [21, 2], [21, 8]], b: [[-1, 10], [15, 10], [15, 6], [21, 6], [21, 8]] },
+    stages: [{ wave: 1, open: 'a' }, { wave: 6, open: 'ab', say: 'The geysers burst open a second trail!' }], vents: [[6, 6], [12, 2], [15, 8]],
+    waves: ['s12:.8 b3:.8', 'g4:1.8 s8:.8', 'r5:1.5 f5:1.1', 'b12:.5 g3:1.6', 'h10:.8 r4:1.4', 's20:.45 g5:1.4', 'r9:1.1 f8:.9', 'g8:1.1 b12:.5 o1', 'h12:.7 r8:1.1 f8:.8', 'X1 g6:1.6 b12:.8'],
+    grid: `
+T......*........T.....T.T
+.........................
+.........................
+.........................
+......#..........*.......
+..................#......
+............*............
+#......................T.
+......T..................
+.........................
+.........................
+TT..#......T......*..T.TT` },
+  { name: 'Mount Boom', look: 2, hard: 1.46, amber: 260, unlock: 6, tip: 'When the volcano blows, lava will cut the trail in two.',
+    routes: { a: [[-1, 2], [8, 2], [8, 10], [15, 10], [15, 3], [21, 3], [21, 8]], b: [[-1, 2], [8, 2], [8, 6], [15, 6], [15, 3], [21, 3], [21, 8]], c: [[-1, 9], [4, 9], [4, 6], [8, 6], [15, 6], [15, 3], [21, 3], [21, 8]] },
+    stages: [{ wave: 1, open: 'a' }, { wave: 5, open: 'b', cover: 'lava', say: 'Mount Boom erupts! Lava covers the trail.' }, { wave: 8, open: 'bc', say: 'The thieves found a side path!' }],
+    waves: ['s14:.7 r3:1.6', 'l4:2 s10:.7', 'b14:.5 f6:1', 'r8:1.1 l3:1.8', 'h12:.7 g5:1.3', 'r10:1 b10:.5', 'l6:1.4 f10:.8', 's28:.32 g6:1.2 o1', 'r12:.9 h12:.7 l4:1.4', 'X2:9 f10:1 b14:.7'],
+    grid: `
+##..*.....#......#....###
+.........................
+.........................
+.........................
+...#..............*......
+.....................#...
+.........................
+.........................
+#..........#.............
+.........................
+.........................
+##..#.............#...###` },
+  { name: 'The Great Nest', look: 4, hard: 1.06, amber: 330, unlock: 7, tip: 'Both sides at once, all night long. Protect the last nest!',
+    routes: { a: [[-1, 2], [5, 2], [5, 10], [12, 10], [12, 8]], b: [[26, 10], [20, 10], [20, 2], [12, 2], [12, 6]] },
+    stages: [{ wave: 1, open: 'a' }, { wave: 3, open: 'ab', say: 'They are coming from both sides!' }],
+    waves: ['s16:.6 b6:.6', 'r6:1.3 h6:.9', 's20:.45 f8:.9', 'g6:1.3 b14:.45', 'r12:.95 l4:1.5', 'f14:.7 h10:.7', 'X1 s16:.7', 'r12:.8 g8:1 o1', 'b26:.3 l6:1.2 f8:.8', 'r14:.8 h14:.6 g6:1', 'X1 f14:.7 r9:1.1 b12:.7', 'Q1 b16:.8 h12:.8 l5:2 f10:1.2'],
+    grid: `
+TT.....*..T....T.....*.TT
+.........................
+.........................
+.........................
+.............*...........
+.........................
+.........................
+.........................
+.........................
+.........................
+.........................
+TT.*.....T.......T...*.TT` },
+];
+const EGG_COUNT = 10;
+const BAL = { grow: .42, pay: .62, bonus: [16, 4], easy: .7 }; // how fast thieves toughen up each wave, how much amber they drop, and the bonus for clearing a wave
+const HERO = { speed: 62, dmg: 12, rate: .55, range: 27, roarRange: 66, roarStun: 2.2, roarWait: 14, need: [0, 12, 30, 60, 105, 170] };
+
+/* ============================================================
+   4. ENGINE: screen, lettering, controls, sound, saving
+   ============================================================ */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let VW = 400, VH = 240, SCALE = 3;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 4);
+  const w = Math.max(1, Math.round(window.innerWidth * dpr)), h = Math.max(1, Math.round(window.innerHeight * dpr));
+  const fit = Math.min(w / 400, h / 240); SCALE = Math.max(.75, Math.floor(fit * 4) / 4);
+  VW = Math.ceil(w / SCALE); VH = Math.ceil(h / SCALE);
+  canvas.width = VW; canvas.height = VH;
+  canvas.style.width = VW * SCALE / dpr + 'px'; canvas.style.height = VH * SCALE / dpr + 'px';
+  canvas._k = SCALE / dpr;
+  ctx.imageSmoothingEnabled = false;
+}
+window.addEventListener('resize', resize); resize();
+
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const rnd = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+function mix(a, b, t) { const A = parseInt(a.slice(1), 16), B = parseInt(b.slice(1), 16), f = s => Math.round(lerp((A >> s) & 255, (B >> s) & 255, t)); return `rgb(${f(16)},${f(8)},${f(0)})`; }
+
+/* ---------- lettering ---------- */
+const textW = (s, k = 1) => (String(s).length * 6 - 1) * k;
+const textCache = new Map(); // finished words are kept as little pictures, so drawing them again is quick
+function text(s, x, y, col = '#fff', k = 1, align = 0, shadow = null) { // align 0 left, .5 centre, 1 right
+  s = String(s); if (!s) return; const id = s + '|' + col + k + shadow; let c = textCache.get(id);
+  if (!c) {
+    const m = shadow ? k : 0; c = document.createElement('canvas'); c.width = textW(s, k) + m * 2; c.height = 8 * k + m * 3; const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+    const put = (cl, dx, dy) => { const f = fontSheet(cl); for (let i = 0; i < s.length; i++) { const q = s.charCodeAt(i) - 32; if (q > 0 && q < GLYPHS.length) g.drawImage(f, q * 6, 0, 5, 8, m + i * 6 * k + dx, m + dy, 5 * k, 8 * k); } };
+    if (shadow) for (const [dx, dy] of k === 1 ? [[0, 1], [1, 0], [-1, 0], [0, -1]] : [[0, k], [k, 0], [-k, 0], [0, -k], [0, 2 * k]]) put(shadow, dx, dy); put(col, 0, 0); c.pad = m; textCache.set(id, c); if (textCache.size > 500) textCache.delete(textCache.keys().next().value);
+  }
+  ctx.drawImage(c, Math.round(x - textW(s, k) * align) - c.pad, Math.round(y) - c.pad);
+}
+function wrap(s, w) {
+  const out = []; let l = '';
+  for (const word of s.split(' ')) { if (l && textW(l + ' ' + word) > w) { out.push(l); l = word; } else l = l ? l + ' ' + word : word; }
+  if (l) out.push(l); return out;
+}
+function para(s, x, y, w, col, align = 0, shadow = null, lh = 10) { const ls = wrap(s, w); ls.forEach((l, i) => text(l, x, y + i * lh, col, 1, align, shadow)); return ls.length * lh; }
+function box(x, y, w, h, fill, edge = '#1a1226', hi = null) {
+  x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+  ctx.fillStyle = edge; ctx.fillRect(x + 1, y, w - 2, h); ctx.fillRect(x, y + 1, w, h - 2);
+  ctx.fillStyle = fill; ctx.fillRect(x + 1, y + 1, w - 2, h - 2);
+  if (hi) { ctx.fillStyle = hi; ctx.fillRect(x + 2, y + 1, w - 4, 1); }
+}
+
+/* ---------- controls ---------- */
+const keys = {}, pressed = {};
+const mouse = { x: 0, y: 0, down: false, click: false, touch: false, seen: false };
+let touchMode = false, usedKeys = false;
+const codeOf = e => e.code || e.key;
+window.addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; const c = codeOf(e); if (/^(Arrow|Space|Tab|Enter)/.test(c)) e.preventDefault(); if (!e.repeat) { keys[c] = true; pressed[c] = true; } usedKeys = true; Snd.wake(); });
+window.addEventListener('keyup', e => { keys[codeOf(e)] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouse.down = false; if (typeof autoPause === 'function') autoPause(); });
+const toView = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / canvas._k, y: (e.clientY - r.top) / canvas._k }; };
+canvas.addEventListener('pointerdown', e => { e.preventDefault(); window.focus(); Snd.wake(); const p = toView(e); mouse.x = p.x; mouse.y = p.y; mouse.touch = touchMode = e.pointerType === 'touch'; mouse.down = true; mouse.seen = true; usedKeys = false; if (e.button === 2) pressed.Escape = true; else mouse.click = true; });
+window.addEventListener('pointermove', e => { const p = toView(e); mouse.x = p.x; mouse.y = p.y; if (e.pointerType !== 'touch') { mouse.touch = false; mouse.seen = true; } });
+window.addEventListener('pointerup', () => { mouse.down = false; }); window.addEventListener('pointercancel', () => { mouse.down = false; }); canvas.addEventListener('contextmenu', e => e.preventDefault());
+const hit = (...c) => c.some(k => pressed[k]), held = (...c) => c.some(k => keys[k]);
+function endInput() { for (const k in pressed) delete pressed[k]; mouse.click = false; }
+
+/* ---------- sound: everything is made from simple waves ---------- */
+const Snd = {
+  ac: null, out: null, mus: null, muted: false, next: 0, step: 0, mood: '',
+  wake() {
+    if (!this.ac) {
+      const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
+      try { this.ac = new A(); } catch (e) { return; }
+      this.out = this.ac.createGain(); this.out.gain.value = this.muted ? 0 : .5; this.out.connect(this.ac.destination);
+      this.mus = this.ac.createGain(); this.mus.gain.value = .32; this.mus.connect(this.out);
+      const n = this.ac.sampleRate, b = this.ac.createBuffer(1, n, n), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; this.noiseBuf = b;
+    }
+    if (this.ac.state === 'suspended') this.ac.resume().catch(() => {});
+  },
+  setMute(m) { this.muted = m; if (this.out) this.out.gain.value = m ? 0 : .5; },
+  tone(f0, f1, t, v = .2, type = 'square', delay = 0, bus = null) {
+    if (!this.ac || this.muted) return; const a = this.ac, s = a.currentTime + delay, o = a.createOscillator(), g = a.createGain();
+    o.type = type; o.frequency.setValueAtTime(Math.max(20, f0), s); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), s + t);
+    g.gain.setValueAtTime(.0001, s); g.gain.linearRampToValueAtTime(v, s + .008); g.gain.exponentialRampToValueAtTime(.0001, s + t);
+    o.connect(g); g.connect(bus || this.out); o.start(s); o.stop(s + t + .02);
+  },
+  hiss(t, v = .2, freq = 1200, q = 1, delay = 0, type = 'bandpass') {
+    if (!this.ac || this.muted) return; const a = this.ac, s = a.currentTime + delay, b = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+    b.buffer = this.noiseBuf; b.loop = true; f.type = type; f.frequency.value = freq; f.Q.value = q;
+    g.gain.setValueAtTime(v, s); g.gain.exponentialRampToValueAtTime(.0001, s + t); b.connect(f); f.connect(g); g.connect(this.out); b.start(s, Math.random() * .8); b.stop(s + t + .02);
+  },
+  last: {},
+  play(n, vol = 1, pitch = 1) {
+    if (!this.ac || this.muted) return; const now = this.ac.currentTime; if (now - (this.last[n] || -1) < .05) return; this.last[n] = now; // no sound pile-ups
+    const T = (a, b, t, v = .2, ty = 'square', d = 0) => this.tone(a * pitch, b * pitch, t, v * vol, ty, d), H = (t, v, f = 1000, q = 1, d = 0) => this.hiss(t, v * vol, f, q, d);
+    switch (n) {
+      case 'click': T(600, 780, .05, .1); break;
+      case 'no': T(180, 150, .12, .12); break;
+      case 'place': H(.12, .35, 260, 1); T(200, 420, .12, .16, 'triangle'); break;
+      case 'up': [523, 659, 784].forEach((f, i) => T(f, f, .1, .14, 'square', i * .06)); break;
+      case 'evolve': [523, 659, 784, 1047, 1319].forEach((f, i) => T(f, f, .14, .15, 'square', i * .08)); H(.4, .2, 2600, .7, .1); break;
+      case 'sell': T(700, 400, .1, .12); T(1200, 1500, .08, .08, 'square', .08); break;
+      case 'bite': H(.05, .14, 1900, 1); T(320, 160, .05, .07); break;
+      case 'whip': H(.12, .16, 1500, 1.2); break;
+      case 'stomp': H(.16, .3, 130, 1); T(90, 45, .18, .2, 'triangle'); break;
+      case 'club': H(.1, .34, 420, .8); T(170, 60, .14, .2, 'triangle'); break;
+      case 'shove': H(.09, .2, 700, .8); T(220, 110, .1, .12); break;
+      case 'dive': T(1300, 600, .14, .05, 'sine'); break;
+      case 'shot': T(900, 1400, .05, .06); break;
+      case 'boom': H(.3, .45, 260, .5); T(150, 40, .3, .26, 'triangle'); break;
+      case 'pop': T(420, 900, .07, .1); H(.05, .1, 2400, 1); break;
+      case 'grab': T(500, 250, .16, .18); T(250, 180, .2, .14, 'square', .12); break;
+      case 'save': [784, 1047, 1319].forEach((f, i) => T(f, f, .1, .16, 'square', i * .06)); break;
+      case 'lost': [392, 330, 262].forEach((f, i) => T(f, f * .96, .2, .18, 'square', i * .13)); break;
+      case 'roar': T(230, 80, .6, .26, 'sawtooth'); T(140, 55, .6, .18, 'square'); H(.5, .26, 480, .6); break;
+      case 'boss': T(120, 45, 1, .3, 'sawtooth'); T(90, 38, 1, .24, 'square'); H(.9, .34, 320, .6); break;
+      case 'wave': [392, 392, 523].forEach((f, i) => T(f, f, .13, .18, 'square', i * .13)); break;
+      case 'clear': [523, 659, 784, 1047].forEach((f, i) => T(f, f, .13, .14, 'square', i * .08)); break;
+      case 'flood': H(1.3, .5, 600, .5); T(110, 60, 1, .2, 'triangle'); break;
+      case 'geyser': H(.7, .3, 1900, .5); break;
+      case 'lull': [784, 659, 523].forEach((f, i) => T(f, f, .24, .1, 'sine', i * .15)); break;
+      case 'win': [392, 523, 659, 784, 659, 784, 1047].forEach((f, i) => { T(f, f, .2, .15, 'square', i * .12); T(f / 2, f / 2, .2, .14, 'triangle', i * .12); }); break;
+      case 'lose': [392, 370, 349, 262].forEach((f, i) => T(f, f * .97, .28, .16, 'square', i * .2)); break;
+      case 'star': T(1047, 1568, .22, .16); break;
+    }
+  },
+  // a gentle tune while you build, a marching one during waves, and a heavy one for bosses
+  music(mood) {
+    if (!this.ac || this.muted || this.ac.state !== 'running') return; if (mood !== this.mood) { this.mood = mood; this.step = 0; this.next = Math.max(this.next, this.ac.currentTime + .05); } if (this.next < this.ac.currentTime - .5) this.next = this.ac.currentTime + .05; if (mood === 'off') return;
+    const S = { calm: { len: .2, b: [[48, 0, 0, 55, 0, 0, 52, 0], [45, 0, 0, 52, 0, 0, 48, 0], [41, 0, 0, 48, 0, 0, 45, 0], [43, 0, 0, 50, 0, 0, 47, 0]], l: [[76, 0, 74, 0, 72, 0, 67, 0], [69, 0, 72, 0, 76, 0, 0, 0], [72, 0, 69, 0, 65, 0, 69, 0], [71, 0, 74, 0, 67, 0, 0, 0]], d: 0 }, wave: { len: .145, b: [[48, 48, 0, 48, 55, 0, 48, 0], [45, 45, 0, 45, 52, 0, 45, 0], [41, 41, 0, 41, 48, 0, 41, 0], [43, 43, 0, 43, 50, 47, 43, 0]], l: [[72, 0, 0, 76, 0, 79, 0, 76], [72, 0, 69, 0, 0, 72, 0, 0], [77, 0, 0, 76, 0, 72, 0, 69], [71, 0, 74, 0, 79, 0, 0, 0]], d: 1 }, boss: { len: .13, b: [[40, 40, 52, 40, 41, 53, 40, 40], [40, 40, 52, 40, 43, 55, 42, 54]], l: [[64, 0, 65, 0, 64, 0, 71, 70], [76, 0, 75, 0, 71, 0, 0, 0]], d: 2 } }[mood];
+    while (this.next < this.ac.currentTime + .15) { const d = Math.max(0, this.next - this.ac.currentTime), hz = m => 440 * 2 ** ((m - 69) / 12), i = this.step % 8, bar = Math.floor(this.step / 8), b = S.b[bar % S.b.length][i], l = bar % 8 >= 6 && !S.d ? 0 : S.l[bar % S.l.length][i]; if (b) this.tone(hz(b), hz(b), S.len * 1.2, .28, 'triangle', d, this.mus); if (l) this.tone(hz(l), hz(l), S.len * 1.4, .075, 'square', d, this.mus); if (S.d) { if (i % 4 === 0) this.tone(120, 42, .09, .3, 'triangle', d, this.mus); if (i % 4 === 2) this.hiss(.05, .06, 2200, .8, d); } this.next += S.len; this.step++; }
+  },
+};
+
+/* ---------- saved progress (kept in this browser) ---------- */
+const SAVE_KEY = 'nest-defenders-save-v1';
+const Save = { open: 1, stars: {}, best: {}, muted: false, saved: 0, met: {}, fast: false, easy: false };
+(function load() { try { const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); if (d && typeof d === 'object') for (const k in Save) if (d[k] !== null && typeof d[k] === typeof Save[k]) Save[k] = d[k]; } catch (e) { /* no storage here: the game still works, it just forgets */ } Save.open = clamp(Save.open | 0, 1, MAPS.length); Snd.muted = Save.muted; })();
+function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(Save)); } catch (e) { /* ignore */ } }
+
+/* ============================================================
+   5. THE DEFENSE: thieves, defenders, eggs, and Mama Maia
+   ============================================================ */
+let G = null;
+const D2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/* ---------- trails ---------- */
+function makeRoute(pts) { const P = pts.map(([x, y]) => ({ x: x * T, y: y * T })), L = [0]; for (let i = 1; i < P.length; i++) L.push(L[i - 1] + D2(P[i], P[i - 1])); return { P, L, len: L[L.length - 1] }; }
+function along(r, s) { s = clamp(s, 0, r.len); let i = 1; while (i < r.L.length - 1 && r.L[i] < s) i++; const a = r.P[i - 1], b = r.P[i], u = (s - r.L[i - 1]) / (r.L[i] - r.L[i - 1] || 1), n = r.L[i] - r.L[i - 1] || 1; return { x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u), dx: (b.x - a.x) / n, dy: (b.y - a.y) / n }; }
+function cellsOf(pts) { const S = new Set(); for (let i = 1; i < pts.length; i++) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i]; for (let x = Math.min(x0, x1) - 1; x <= Math.max(x0, x1); x++) for (let y = Math.min(y0, y1) - 1; y <= Math.max(y0, y1); y++) if (x >= 0 && y >= 0 && x < MW && y < MH) S.add(x + ',' + y); } return S; }
+
+function startMap(n, endless = false) {
+  const M = MAPS[n], grid = M.grid.trim().split('\n').map(r => [...r.padEnd(MW, '.').slice(0, MW)]), routes = {}, cells = {}; for (const k in M.routes) { routes[k] = makeRoute(M.routes[k]); cells[k] = cellsOf(M.routes[k]); }
+  const end = Object.values(M.routes)[0].slice(-1)[0], nest = { x: end[0] * T, y: end[1] * T };
+  G = { n, M, grid, routes, cells, nest, wave: 0, phase: 'build', amber: M.amber, team: [], thieves: [], shots: [], dives: [], herd: [], bits: [], floats: [], rings: [], queue: [], open: M.stages[0].open, cover: new Map(), trail: new Set(), t: 0, waveT: 0, lost: 0, shake: 0, endless, banner: null, over: 0, pay: 0, vents: (M.vents || []).map(([x, y], i) => ({ x: x * T, y: y * T, t: 3 + i * 2.3, on: 0 })), kills: 0, saves: 0, evolved: 0, say: null };
+  for (const k in cells) for (const c of cells[k]) { G.trail.add(c); const [x, y] = c.split(',').map(Number); if (grid[y][x] !== '.') grid[y][x] = '.'; }
+  // no treetops hiding the trail or the nest
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (grid[y][x] === 'T') { let bad = Math.abs((x + .5) * T - nest.x) < 42 && (y + .5) * T - nest.y < 46 && (y + .5) * T > nest.y; for (let a = -1; a < 2; a++) for (const b of [-1, -2]) if (G.trail.has((x + a) + ',' + (y + b))) bad = true; if (bad) grid[y][x] = '*'; }
+  G.eggs = Array.from({ length: EGG_COUNT }, (_, i) => { const a = i * 2.4, q = i ? 5 + Math.sqrt(i) * 3.4 : 0; return { st: 'nest', hx: nest.x + Math.cos(a) * q * 1.15, hy: nest.y + Math.sin(a) * q * .7 - 3, x: 0, y: 0, look: i % 4 }; }); for (const e of G.eggs) { e.x = e.hx; e.y = e.hy; }
+  G.hero = { x: nest.x - 34, y: nest.y + 4, face: -1, go: null, cd: 0, roar: 0, stun: 0, xp: 0, lv: 1, act: null, actT: 0, move: 0, anim: 0 }; const h = G.hero; if (blockedFor(h.x, h.y)) { h.x = nest.x; h.y = nest.y + 26; if (blockedFor(h.x, h.y)) h.y = nest.y - 26; }
+  return G;
+}
+const cellAt = (x, y) => { const tx = Math.floor(x / T), ty = Math.floor(y / T); return tx < 0 || ty < 0 || tx >= MW || ty >= MH ? '#' : G.cover.has(tx + ',' + ty) ? '~' : G.grid[ty][tx]; };
+function blockedFor(x, y) { return 'T#~'.includes(cellAt(x - 5, y)) || 'T#~'.includes(cellAt(x + 5, y)) || x < 6 || x > MW * T - 6 || y < 8 || y > MH * T - 2; }
+function canBuild(tx, ty) { // a defender needs a 2 by 2 patch of open ground
+  for (let y = ty; y < ty + 2; y++) for (let x = tx; x < tx + 2; x++) { if (x < 0 || y < 0 || x >= MW || y >= MH || !'.*'.includes(G.grid[y][x]) || G.trail.has(x + ',' + y)) return false; if (Math.abs((x + .5) * T - G.nest.x) < 30 && Math.abs((y + .5) * T - G.nest.y) < 24) return false; }
+  return !G.team.some(t => Math.abs(t.tx - tx) < 2 && Math.abs(t.ty - ty) < 2);
+}
+
+/* ---------- defenders ---------- */
+const statBase = t => t.lv < 2 ? DEFENDERS[t.k].lv[t.lv] : DEFENDERS[t.k].evo[t.evo];
+function teamUp() { // work out every defender's strength, with team bonuses
+  G.links = []; for (const t of G.team) { t.s = { ...statBase(t) }; t.pals = []; }
+  for (const B of TEAMS) for (let i = 0; i < G.team.length; i++) for (let j = 0; j < G.team.length; j++) { const p = G.team[i], q = G.team[j]; if (i === j || p.k !== B.a || q.k !== B.b || (B.a === B.b && i > j) || D2(p, q) > 47) continue; G.links.push([p, q, B]); for (const t of B.range ? [q] : [p, q]) { if (t.pals.includes(B.name)) continue; t.pals.push(B.name); if (B.rate) t.s.rate *= B.rate; if (B.dmg) t.s.dmg *= B.dmg; if (B.range) t.s.range *= B.range; } }
+  for (const a of G.team) if (a.s.aura) for (const t of G.team) if (t !== a && D2(a, t) < 74 && !t.seen2) { if (t.pals.includes('Lookout')) continue; t.pals.push('Lookout'); t.s.range *= 1.2; t.s.rate *= .82; }
+}
+function build(k, tx, ty) { const D = DEFENDERS[k]; if (G.amber < D.cost || !canBuild(tx, ty)) return null; G.amber -= D.cost; const t = { k, tx, ty, x: (tx + 1) * T, y: (ty + 1) * T + 9, lv: 0, evo: -1, cd: .4, face: (tx + 1) * T > G.nest.x ? -1 : 1, act: null, actT: 0, sleep: 0, spent: D.cost, herdT: 3, roarT: 3, idle: rnd(50), born: 0 }; G.team.push(t); teamUp(); Snd.play('place'); puff(t.x, t.y, 8); return t; }
+const nextCost = (t, evo) => t.lv === 0 ? DEFENDERS[t.k].lv[1].cost : t.lv === 1 ? DEFENDERS[t.k].evo[evo || 0].cost : Infinity;
+function upgrade(t, evo) { const c = nextCost(t, evo); if (G.amber < c) return false; G.amber -= c; t.spent += c; t.lv++; if (t.lv === 2) { t.evo = evo; G.evolved++; Snd.play('evolve'); G.floats.push({ x: t.x, y: t.y - 40, s: statBase(t).name + '!', c: '#ffe27a', t: 0, k: 1 }); ringFx(t.x, t.y - 10, 46, '#ffe27a'); for (let i = 0; i < 20; i++) bit(t.x + rnd(-14, 14), t.y - rnd(30), pick(['#ffe27a', '#ffffff', '#8ff0a8'])); } else { Snd.play('up'); ringFx(t.x, t.y - 8, 30, '#8ff0a8'); } teamUp(); return true; }
+const sellFor = t => Math.floor(t.spent * .7);
+function sell(t) { G.amber += sellFor(t); G.team = G.team.filter(o => o !== t); teamUp(); Snd.play('sell'); puff(t.x, t.y, 8); }
+
+function pickTarget(t, list) { let best = null, bs = -1e9; for (const h of list) { const s = (h.eggs.length ? 5000 : 0) + (h.dir > 0 ? h.s / h.r.len * 1000 : 1000 + (1 - h.s / h.r.len) * 900) + (t.s.crush && h.D.big ? 700 : 0); if (s > bs) { bs = s; best = h; } } return best; }
+function updateDefender(t, dt) {
+  const S = t.s; t.born += dt; t.idle += dt * 60; if (t.act) { t.actT += dt * 60 * t.actV; if (t.actT > t.actEnd) t.act = null; } if (t.sleep > 0) { t.sleep -= dt; return; } t.cd -= dt;
+  const near = G.thieves.filter(h => !h.gone && h.inMap && (!h.D.fly || S.air) && (!h.D.hidden || h.seen > 0) && D2(h, { x: t.x, y: t.y - 8 }) < S.range + (h.D.big ? 6 : 0));
+  if (S.herd) { t.herdT -= dt; if (t.herdT <= 0 && near.length) { t.herdT = S.herd; const h = near[0]; for (let i = 0; i < 3; i++) G.herd.push({ r: h.D.fly ? G.routes[G.open[0]] : h.r, s: (h.D.fly ? 0 : Math.min(h.r.len, h.s + 90)) + i * 20, off: (i - 1) * 9, hit: new Set(), dmg: S.dmg * 1.1, life: 330 }); Snd.play('roar', .7, 1.2); G.shake = 3; } }
+  if (S.roar) { t.roarT -= dt; if (t.roarT <= 0 && near.length) { t.roarT = S.roar; act(t, 'roar', 1.1); Snd.play('roar'); ringFx(t.x, t.y - 16, 92, '#ff8a4a'); G.shake = 3; for (const h of G.thieves) if (!h.D.boss && h.inMap && D2(h, t) < 96) { h.scared = 1.4; dropEggs(h); } return; } }
+  if (t.cd > 0 || !near.length) return; const h = pickTarget(t, near); t.cd = S.rate; t.face = h.x >= t.x ? 1 : -1;
+  if (S.dive) { act(t, null); const L = [h, ...near.filter(o => o !== h)]; for (let i = 0; i < S.dive; i++) G.dives.push({ t: -i * .12, from: t, who: L[i % L.length], x: t.x, y: t.y - 26, tx: L[i % L.length].x, ty: L[i % L.length].y, S, coat: t.evo < 0 ? 0 : t.evo + 1 }); t.away = .75; Snd.play('dive', .8); return; }
+  if (S.shot) { act(t, t.k === 'raptor' ? 'l2' : 'fling', 1.6); const a = Math.atan2(h.y - 8 - (t.y - 16), h.x - t.x); G.shots.push({ kind: S.shot, x: t.x + t.face * 8, y: t.y - 16, vx: Math.cos(a) * 250, vy: Math.sin(a) * 250, who: S.pierce ? null : h, dmg: S.dmg, left: S.pierce || 1, hit: new Set(), life: S.pierce ? S.range / 250 + .12 : 1.2, src: t }); Snd.play('shot'); return; }
+  const list = S.area ? near : S.push ? near.sort((p, q) => D2(p, t) - D2(q, t)).slice(0, S.hits) : [h];
+  act(t, { raptor: t.idle % 2 < 1 ? 'l1' : 'l3', stego: 'heavy', brach: 'stomp', cera: 'l3', anky: 'heavy', rex: 'l3' }[t.k], { raptor: 1.7, stego: 1.6, brach: 1.3, cera: 1.5, anky: 1.5, rex: 1.4 }[t.k]);
+  const wait = { raptor: .05, stego: .14, brach: .22, cera: .1, anky: .15, rex: .12 }[t.k]; G.later = G.later || []; G.later.push({ t: wait, f: () => {
+    if (S.area) { ringFx(t.x, t.y - 4, S.range, t.k === 'brach' ? '#e8d8a0' : '#ffffff'); Snd.play(t.k === 'brach' ? 'stomp' : 'whip', .8); if (t.k === 'brach') { puff(t.x + t.face * 12, t.y, 6); G.shake = Math.max(G.shake, 1.2); } } else Snd.play({ raptor: 'bite', cera: 'shove', anky: 'club', rex: 'bite' }[t.k], t.k === 'rex' ? 1.6 : 1, t.k === 'rex' ? .5 : 1);
+    for (const o of list) { if (o.gone) continue; if (S.slow) { o.slow = Math.max(o.slowT > 0 ? o.slow : 0, S.slow * (o.D.boss ? .55 : 1)); o.slowT = S.slowFor; } if (S.stun) o.stun = Math.max(o.stun, S.stun * (o.D.boss ? .25 : 1)); if (S.push) shove(o, S.push); let d = S.dmg * (S.vsBig && o.D.big ? S.vsBig : 1); hurt(o, d, S.crush, t); if (S.gobble && !o.gone && !o.D.boss && o.hp < o.max * S.gobble) { hurt(o, 1e6, true, t); G.floats.push({ x: o.x, y: o.y - 22, s: 'GULP!', c: '#ff9a7a', t: 0 }); } }
+    if (S.splash) { ringFx(h.x, h.y - 4, S.splash, '#ff8a2c'); Snd.play('boom', .6); for (let i = 0; i < 8; i++) bit(h.x, h.y - 6, pick(['#ff8a2c', '#ffd34d'])); for (const o of G.thieves) if (o !== h && !o.gone && !o.D.fly && D2(o, h) < S.splash) hurt(o, S.dmg * .55, true, t); }
+  } });
+}
+function act(t, n, v = 1) { t.act = n; t.actT = 0; t.actV = v; if (n) { const A = ANIM_END[n]; t.actEnd = A || 40; } }
+const ANIM_END = { l1: 20, l2: 22, l3: 33, heavy: 44, stomp: 40, roar: 46, fling: 14 };
+const shove = (h, px) => { const d = px * (h.D.boss ? .12 : h.D.big ? .45 : 1); h.s = clamp(h.s - h.dir * d, 2, h.r.len - 2); h.bump = 5; };
+
+/* ---------- thieves ---------- */
+function spawn(k, routeKey, o = {}) {
+  const D = THIEVES[k], w = G.wave, len = G.M.waves.length, hp = D.hp * G.M.hard * (Save.easy ? BAL.easy : 1) * (1 + BAL.grow * (w - 1)) * (w > len ? Math.pow(1.12, w - len) : 1) * (D.boss ? .72 : 1), base = G.routes[routeKey], r = D.fly ? makeRoute([[base.P[0].x / T, base.P[0].y / T], [G.nest.x / T, G.nest.y / T]]) : base;
+  const h = { k, D, r, s: 0, dir: 1, off: D.boss ? 0 : rnd(-7, 7), hp, max: hp, x: 0, y: 0, eggs: [], slow: 0, slowT: 0, stun: 0, scared: 0, grab: 0, face: 1, anim: rnd(30), seen: 0, timer: rnd(1.5, D.sing || D.sling || D.roar || 3), inMap: false, flash: 0, ...o }; G.thieves.push(h); place(h); if (!Save.met[k]) { Save.met[k] = 1; G.say = { s: D.name + ': ' + D.tip, t: 5, k }; } if (D.boss) { Snd.play('boss'); G.shake = 5; G.banner = { s: D.name.toUpperCase() + '!', c: '#ff6b5a', t: 0 }; } return h;
+}
+function place(h) { const p = along(h.r, h.s), ox = h.x; h.x = p.x - p.dy * h.off; h.y = p.y + p.dx * h.off + 4 + (h.D.fly ? Math.sin(h.anim * .07) * 5 : 0); const v = p.dx * h.dir * (h.scared > 0 ? -1 : 1); if (Math.abs(v) > .3) h.face = v > 0 ? 1 : -1; h.inMap = h.x > -4 && h.x < MW * T + 4 && h.y > -2 && h.y < MH * T + 6; }
+function dropEggs(h) { for (const e of h.eggs) { e.st = 'ground'; e.x = h.x + rnd(-6, 6); e.y = h.y + rnd(-3, 3); e.t = 0; } if (h.eggs.length && !h.gone) { h.dir = 1; } h.eggs = []; }
+function hurt(h, d, pierce, src) { if (h.gone) return; const real = pierce || !h.D.armor ? d : Math.max(d * .22, d - h.D.armor * (1 + G.wave * .05)); h.hp -= real; h.flash = .09; h.seen = Math.max(h.seen, 1.5); if (h.hp <= 0) { h.gone = true; dropEggs(h); const pay = Math.max(1, Math.round(h.D.pay * BAL.pay)); G.amber += pay; G.kills++; G.hero.xp++; Snd.play('pop'); G.floats.push({ x: h.x, y: h.y - 16, s: '+' + pay, c: '#ffb43a', t: 0 }); for (let i = 0; i < (h.D.boss ? 40 : 9); i++) bit(h.x + rnd(-6, 6), h.y - 8, pick(['#ffffff', '#ffe27a', '#d8d0dc'])); if (h.D.boss) { G.shake = 7; Snd.play('boom'); Snd.play('clear'); } } }
+function updateThief(h, dt) {
+  const D = h.D; h.anim += dt * 60 * (h.stun > 0 ? 0 : (D.speed / 30) * (1 - (h.slowT > 0 ? h.slow : 0))); h.flash -= dt; h.seen -= dt; h.bump = (h.bump || 0) - dt * 60; if (h.slowT > 0) h.slowT -= dt; if (D.hidden && (D2(h, G.hero) < 58 || G.team.some(t => D2(t, h) < 40))) h.seen = Math.max(h.seen, .25);
+  if (h.stun > 0) { h.stun -= dt; return; } if (h.grab > 0) { h.grab -= dt; if (h.grab <= 0) { const e = G.eggs.filter(e => e.st === 'nest').slice(0, D.grabs || 1); for (const q of e) { q.st = 'held'; h.eggs.push(q); } if (e.length) { Snd.play('grab'); G.floats.push({ x: h.x, y: h.y - 24, s: e.length > 1 ? 'YOINK! x' + e.length : 'YOINK!', c: '#ff9a7a', t: 0 }); } h.dir = -1; } return; }
+  const sp = D.speed * (1 - (h.slowT > 0 ? h.slow : 0)) * (h.dir < 0 ? (h.eggs.length ? .86 : 1.25) : 1); if (h.scared > 0) { h.scared -= dt; h.s = clamp(h.s - h.dir * sp * 1.5 * dt, 0, h.r.len); } else h.s += h.dir * sp * dt; place(h);
+  if (h.eggs.length < (D.grabs || 1) && !D.fly) { const e = G.eggs.find(e => e.st === 'ground' && e.t > .5 && Math.hypot(e.x - h.x, e.y - h.y) < 13); if (e) { e.st = 'held'; h.eggs.push(e); h.dir = -1; Snd.play('grab'); } }
+  if (h.dir > 0 && h.s >= h.r.len - 14) h.grab = .55;
+  if (h.dir < 0 && h.s <= 0) { h.gone = true; h.left = true; if (h.eggs.length) { for (const e of h.eggs) e.st = 'lost'; G.lost += h.eggs.length; Snd.play('lost'); G.shake = 4; G.floats.push({ x: clamp(h.x, 40, MW * T - 40), y: clamp(h.y, 20, MH * T - 10), s: h.eggs.length > 1 ? h.eggs.length + ' EGGS LOST!' : 'EGG LOST!', c: '#ff5d4a', t: 0, k: 1 }); if (G.lost >= EGG_COUNT) endMap(false); } return; }
+  h.timer -= dt; if (h.timer <= 0 && h.inMap) {
+    const near = r => G.team.filter(t => t.sleep <= 0 && D2(t, h) < r).sort((a, b) => D2(a, h) - D2(b, h))[0];
+    if (D.sing) { h.timer = D.sing; const t = near(72); if (t) { t.sleep = 3; Snd.play('lull'); for (let i = 0; i < 3; i++) G.bits.push({ x: h.x, y: h.y - 14, vx: (t.x - h.x) * 1.1, vy: (t.y - 20 - h.y) * 1.1 - i * 8, g: 0, t: .8, note: true }); } }
+    if (D.sling) { h.timer = D.sling; const t = near(96), H = G.hero, w = H.stun <= 0 && D2(H, h) < 84 && rnd() < .4 ? H : t; if (w) { G.shots.push({ kind: 'rock', x: h.x, y: h.y - 14, tx: w.x, ty: w.y - 8, x0: h.x, y0: h.y - 14, u: 0, w }); Snd.play('whip', .6); } }
+    if (D.roar) { h.timer = D.roar; let n = 0; for (const t of G.team) if (D2(t, h) < 78) { t.sleep = Math.max(t.sleep, 1.6); n++; } if (n) { h.roaring = .7; Snd.play('roar', 1, .7); ringFx(h.x, h.y - 14, 78, '#ff5d4a'); G.shake = 4; } } } if (h.roaring > 0) h.roaring -= dt;
+}
+
+/* ---------- Mama Maia ---------- */
+function updateHero(dt, input) {
+  const H = G.hero; H.cd -= dt; H.roar -= dt; H.anim += dt * 60; if (H.act) { H.actT += dt * 60 * H.actV; if (H.actT > H.actEnd) H.act = null; } while (H.lv < HERO.need.length && H.xp >= HERO.need[H.lv]) { H.lv++; Snd.play('up'); G.floats.push({ x: H.x, y: H.y - 34, s: 'Mama level ' + H.lv + '!', c: '#8ff0a8', t: 0 }); ringFx(H.x, H.y - 8, 34, '#8ff0a8'); }
+  if (H.stun > 0) { H.stun -= dt; H.move = 0; return; } let dx = input.x, dy = input.y; if (dx || dy) H.go = null; else if (H.go) { const d = Math.hypot(H.go.x - H.x, H.go.y - H.y); if (d < 4 || H.stuck > .5) { H.go = null; H.stuck = 0; } else { dx = (H.go.x - H.x) / d; dy = (H.go.y - H.y) / d; } }
+  const m = Math.hypot(dx, dy); H.move = 0; if (m > .1) { const sp = HERO.speed * (1 + H.lv * .04) * dt / Math.max(1, m), ox = H.x, oy = H.y; if (!blockedFor(H.x + dx * sp, H.y)) H.x += dx * sp; if (!blockedFor(H.x, H.y + dy * sp)) H.y += dy * sp; if (Math.abs(dx) > .15) H.face = dx > 0 ? 1 : -1; H.move = 1; const got = Math.hypot(H.x - ox, H.y - oy); H.stuck = got < sp * .3 ? (H.stuck || 0) + dt : 0; if (H.go && got < sp * .5) { const s = Math.abs(dx) > Math.abs(dy) ? [0, H.side || 1] : [H.side || 1, 0]; if (!blockedFor(H.x + s[0] * sp, H.y + s[1] * sp)) { H.x += s[0] * sp; H.y += s[1] * sp; } else H.side = -(H.side || 1); } }
+  for (const e of G.eggs) if (e.st === 'ground' && Math.hypot(e.x - H.x, e.y - H.y) < 16) { e.st = 'fly'; e.u = 0; e.x0 = e.x; e.y0 = e.y; G.saves++; G.amber += 4; Snd.play('save'); G.floats.push({ x: e.x, y: e.y - 14, s: 'Saved!', c: '#8ff0a8', t: 0 }); }
+  if (H.cd <= 0) { const L = G.thieves.filter(h => !h.gone && h.inMap && D2(h, H) < HERO.range + (h.D.big ? 8 : 0)); if (L.length) { L.sort((a, b) => b.eggs.length - a.eggs.length || D2(a, H) - D2(b, H)); const h = L[0]; H.cd = HERO.rate; H.face = h.x >= H.x ? 1 : -1; H.act = 'l3'; H.actT = 4; H.actV = 1.9; H.actEnd = 32; Snd.play('bite', 1.3, .8); hurt(h, HERO.dmg * (1 + .5 * (H.lv - 1)) * (1 + G.wave * .05), H.lv > 3, H); } }
+  if (input.roar) heroRoar();
+}
+function heroRoar() { const H = G.hero; if (H.roar > 0 || H.stun > 0) { Snd.play('no'); return false; } H.roar = HERO.roarWait - H.lv * .6; H.act = 'roar'; H.actT = 8; H.actV = 1.1; H.actEnd = 46; Snd.play('roar', 1, 1.15); G.shake = 3; ringFx(H.x, H.y - 14, HERO.roarRange, '#ffd34d'); for (const h of G.thieves) if (!h.gone && D2(h, H) < HERO.roarRange + (h.D.big ? 10 : 0)) { h.stun = Math.max(h.stun, HERO.roarStun * (h.D.boss ? .4 : 1)); h.seen = 4; if (!h.D.boss) dropEggs(h); } return true; }
+
+/* ---------- waves ---------- */
+function waveOf(w) { const L = G.M.waves; if (w <= L.length) return L[w - 1]; const n = w - L.length, p = ['s', 'b', 'r', 'h', 'f', 'g', 'l'], q = i => p[(n * 3 + i * 5) % p.length]; return (w % 10 === 0 ? `X${1 + Math.floor(n / 10)}:6 ` : '') + `${q(0)}${8 + n}:.7 ${q(1)}${6 + n}:.8 ${q(2)}${5 + Math.floor(n * .7)}:1`; }
+const parse = s => s.split(' ').map(g => { const m = g.match(/^(\w)(\d+)(?::([\d.]+))?$/); return { k: m[1], n: +m[2], gap: +(m[3] || 1) }; });
+function startWave() {
+  if (G.phase !== 'build') return false; G.wave++; G.phase = 'wave'; G.waveT = 0; G.queue = []; Snd.play('wave'); const st = G.M.stages.find(s => s.wave === G.wave); G.banner = { s: 'Wave ' + G.wave, c: '#ffffff', t: 0 }; if (st && st.wave > 1) changeMap(st);
+  let at = .6; parse(waveOf(G.wave)).forEach(g => { for (let i = 0; i < g.n; i++) G.queue.push({ k: g.k, at: at + i * g.gap }); at += Math.min(g.n * g.gap * .55, 9) + 1; }); G.queue.sort((a, b) => a.at - b.at); G.turn = 0; G.total = G.queue.length; return true;
+}
+function changeMap(st) { const was = G.open; G.open = st.open; G.banner = { s: st.say, c: '#ffe27a', t: 0, small: true, long: true }; Snd.play(st.cover ? 'flood' : 'boom'); G.shake = 6; G.cover = new Map(); if (st.cover) { const keep = new Set(); for (const k of G.open) for (const c of G.cells[k]) keep.add(c); for (const k of was) for (const c of G.cells[k]) { const [x, y] = c.split(',').map(Number); if (!keep.has(c) && Math.hypot((x + .5) * T - G.nest.x, (y + .5) * T - G.nest.y) > 34) G.cover.set(c, { kind: st.cover, t: hash(x, y) * .9 }); } } const H = G.hero; if (blockedFor(H.x, H.y)) { H.x = G.nest.x; H.y = G.nest.y + 22; if (blockedFor(H.x, H.y)) H.y = G.nest.y - 22; H.go = null; } G.repaint = true; }
+function endWave() { G.phase = 'build'; const bonus = BAL.bonus[0] + G.wave * BAL.bonus[1]; G.amber += bonus; G.pay = bonus; for (const e of G.eggs) if (e.st === 'ground') { e.st = 'fly'; e.u = 0; e.x0 = e.x; e.y0 = e.y; } Snd.play('clear'); G.banner = { s: `Wave clear!  +${bonus} amber`, c: '#8ff0a8', t: 0, small: true }; for (const t of G.team) t.sleep = 0; if (!G.endless && G.wave >= G.M.waves.length) endMap(true); }
+function endMap(won) { if (G.phase === 'won' || G.phase === 'lost') return; G.phase = won ? 'won' : 'lost'; G.over = 0; Snd.play(won ? 'win' : 'lose'); }
+const eggsLeft = () => EGG_COUNT - G.lost;
+
+/* ---------- one step ---------- */
+const ringFx = (x, y, r, c) => G.rings.push({ x, y, r, c, t: 0 });
+const bit = (x, y, c) => G.bits.push({ x, y, vx: rnd(-46, 46), vy: rnd(-70, -14), g: 170, t: rnd(.25, .6), c });
+const puff = (x, y, n) => { for (let i = 0; i < n; i++) G.bits.push({ x: x + rnd(-11, 11), y: y + rnd(-2, 3), vx: rnd(-16, 16), vy: rnd(-16, -4), g: 0, t: rnd(.25, .5), dust: true }); };
+function stepGame(dt, input) {
+  G.t += dt; if (G.later) { for (const l of G.later) if ((l.t -= dt) <= 0) { l.done = true; l.f(); } G.later = G.later.filter(l => !l.done); }
+  if (G.phase === 'won' || G.phase === 'lost') G.over += dt;
+  if (G.phase === 'wave') { G.waveT += dt; while (G.queue.length && G.queue[0].at <= G.waveT) { const q = G.queue.shift(); spawn(q.k, G.open[G.turn++ % G.open.length]); } }
+  for (const h of G.thieves) if (!h.gone) updateThief(h, dt); G.thieves = G.thieves.filter(h => !h.gone); for (const t of G.team) { updateDefender(t, dt); if (t.away > 0) t.away -= dt; } updateHero(dt, input);
+  for (const d of G.dives) { d.t += dt / .72; if (!d.who.gone) { d.tx = d.who.x; d.ty = d.who.y - (d.who.D.fly ? 6 : 8); } if (d.t >= .5 && !d.hit) { d.hit = true; if (d.S.splash) { ringFx(d.tx, d.ty, d.S.splash, '#e8c08a'); Snd.play('boom', .6); for (let i = 0; i < 8; i++) bit(d.tx, d.ty, pick(['#a89070', '#d8c8a8'])); for (const o of G.thieves) if (!o.gone && Math.hypot(o.x - d.tx, o.y - d.ty) < d.S.splash + 4) hurt(o, d.S.dmg, false, d.from); } else { Snd.play('bite'); hurt(d.who, d.S.dmg, false, d.from); } } } G.dives = G.dives.filter(d => d.t < 1);
+  for (const s of G.shots) { if (s.kind === 'rock') { s.u += dt / .6; s.x = lerp(s.x0, s.tx, s.u); s.y = lerp(s.y0, s.ty, s.u) - Math.sin(s.u * 3.14) * 22; if (s.u >= 1) { s.dead = true; Snd.play('shove', .8); for (let i = 0; i < 5; i++) bit(s.tx, s.ty, '#9c99ab'); if (s.w === G.hero) G.hero.stun = 1.4; else if (G.team.includes(s.w)) s.w.sleep = Math.max(s.w.sleep, 2); } continue; } s.life -= dt; if (s.who && !s.who.gone) { const a = Math.atan2(s.who.y - 8 - s.y, s.who.x - s.x); s.vx = Math.cos(a) * 250; s.vy = Math.sin(a) * 250; } s.x += s.vx * dt; s.y += s.vy * dt; for (const h of G.thieves) if (!h.gone && !s.hit.has(h) && Math.hypot(h.x - s.x, h.y - 8 - s.y) < (h.D.big ? 14 : 10)) { s.hit.add(h); hurt(h, s.dmg, s.kind === 'spike', s.src); if (--s.left <= 0) { s.dead = true; break; } } if (s.life <= 0) s.dead = true; } G.shots = G.shots.filter(s => !s.dead);
+  for (const c of G.herd) { c.s -= 135 * dt; c.life -= 135 * dt; const p = along(c.r, c.s); c.x = p.x - p.dy * c.off; c.y = p.y + p.dx * c.off + 4; if (Math.abs(p.dx) > .3) c.face = p.dx > 0 ? -1 : 1; for (const h of G.thieves) if (!h.gone && !h.D.fly && !c.hit.has(h) && Math.hypot(h.x - c.x, h.y - c.y) < 17) { c.hit.add(h); if (h.dir > 0) shove(h, 26); hurt(h, c.dmg, false, null); } } G.herd = G.herd.filter(c => c.s > 0 && c.life > 0);
+  for (const v of G.vents) { v.t -= dt; if (v.t <= 0) { v.t = 7; v.on = 1.1; Snd.play('geyser', .7); } if (v.on > 0) { v.on -= dt; for (const h of G.thieves) if (!h.gone && !h.D.fly && Math.hypot(h.x - v.x, h.y - v.y) < 17 && h.vent !== v.t + v.on * 0 + G.wave * 0 + Math.floor(G.t / 7)) { h.vent = Math.floor(G.t / 7); hurt(h, (26 + G.wave * 9) * (h.D.boss ? 2 : 1), true, null); h.stun = Math.max(h.stun, h.D.boss ? .2 : .8); } } }
+  for (const e of G.eggs) { if (e.st === 'held') continue; if (e.st === 'ground') e.t += dt; if (e.st === 'fly') { e.u += dt / .7; const u = Math.min(1, e.u); e.x = lerp(e.x0, e.hx, u); e.y = lerp(e.y0, e.hy, u) - Math.sin(u * 3.14) * 40; if (u >= 1) { e.st = 'nest'; e.x = e.hx; e.y = e.hy; } } }
+  for (const b of G.bits) { b.t -= dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vy += (b.g || 0) * dt; } G.bits = G.bits.filter(b => b.t > 0); for (const f of G.floats) { f.t += dt; f.y -= 15 * dt; } G.floats = G.floats.filter(f => f.t < 1.25); for (const r of G.rings) r.t += dt; G.rings = G.rings.filter(r => r.t < .34); G.shake = Math.max(0, G.shake - 14 * dt); if (G.banner) { G.banner.t += dt; if (G.banner.t > (G.banner.long ? 4 : 1.9)) G.banner = null; } if (G.say) { G.say.t -= dt; if (G.say.t <= 0) G.say = null; }
+  if (G.phase === 'wave' && !G.queue.length && !G.thieves.length) endWave();
+}
+
+/* ============================================================
+   6. DRAWING THE MAP AND EVERYONE ON IT
+   ============================================================ */
+const BIO = [
+  { ground: ['#5d9152', '#67a05a', '#548649'], speck: '#82b96c', speck2: '#467540', cliff: ['#9a9178', '#b9b093', '#6d6655', '#4b463b'], dirt: ['#c49a62', '#d8b27c', '#a47c4a', '#8a663a'], tree: 0, dust: '#e0c898', tint: null },
+  { ground: ['#d9a866', '#e0b376', '#cf9c5a'], speck: '#edc98f', speck2: '#b98548', cliff: ['#cf7548', '#e8986a', '#9c4b30', '#6e3022'], dirt: ['#a86a44', '#bc7e54', '#8c5434', '#6e3f28'], tree: 1, dust: '#f0d6a4', tint: null },
+  { ground: ['#6f6684', '#7a7090', '#655c79'], speck: '#8f85a6', speck2: '#554c68', cliff: ['#4a4059', '#665a78', '#332b40', '#211b2b'], dirt: ['#a08a92', '#b6a0a6', '#84707a', '#665662'], tree: 2, dust: '#c9bccb', tint: null },
+  { ground: ['#a9b878', '#b6c486', '#9cab6c'], speck: '#cfd8a0', speck2: '#8a9a5e', cliff: ['#d8ccb0', '#f0e8d0', '#b0a084', '#8a7c64'], dirt: ['#e6cfa0', '#f4e2ba', '#ccb080', '#a88c60'], tree: 0, dust: '#fff0d0', tint: null },
+  { ground: ['#4a7a5e', '#54866a', '#416e54'], speck: '#6a9a7a', speck2: '#365c48', cliff: ['#6a6a88', '#8484a4', '#4c4c68', '#34344c'], dirt: ['#a08a78', '#b49e8a', '#86705e', '#665446'], tree: 0, dust: '#c8b8a8', tint: '#a9a6ea' },
+];
+const TREES = [];
+function buildTrees() {
+  const V = [[0, 0], [2, -2], [-2, 1]];
+  TREES[0] = V.map(([a, b]) => { // leafy valley tree
+    const t = new Px(36, 44), c = new Px(36, 44); t.limb([[18, 40, 3.4], [18, 26, 2.6]], 3).limb([[12, 41, 1.4], [18, 37, 2]], 3).limb([[24, 41, 1.4], [18, 37, 2]], 3).shade(3, 4, 2, 0, 0).rect(19, 28, 2, 12, 2).outline(1);
+    c.ell(18, 20, 14, 9, 7).ell(11 + a, 15 + b, 9, 8, 7).ell(25 + a * .5, 14 - b, 9, 8, 7).ell(18 + a, 9, 9, 7, 7).shade(7, 8, 6, 3, 4);
+    for (const [x, y] of [[10, 14], [16, 9], [24, 12], [20, 18], [12, 21], [28, 18], [15, 15]]) { c.rect(x + a, y + b * .5, 3, 1, 8); c.rect(x + a + 1, y + b * .5 + 3, 3, 1, 6); } c.outline(1);
+    return t.stamp(c).bake([0, '#1c3322', '#4a3220', '#6f4c2e', '#94683c', 0, '#2c6136', '#3f8445', '#6fb055']);
+  });
+  TREES[1] = V.map(([a, b]) => { // desert palm
+    const t = new Px(36, 44); t.limb([[18, 41, 3.4], [17 + a * .5, 28, 2.6], [18 + a, 16, 2.2]], 3); for (let y = 18; y < 42; y += 3) t.rect(14, y, 9, 1, 2); const m = new Px(36, 44); for (let y = 0; y < 44; y++) for (let x = 0; x < 36; x++) { const c = t.get(x, y); if (c === 3 || (c === 2 && t.get(x, y - 1))) m.set(x, y, c); } m.outline(1);
+    const f = new Px(36, 44), cx = 18 + a, cy = 14; for (const [x, y] of [[-15, 4], [-13, -5], [-6, -10], [6, -10], [13, -5], [15, 4], [-10, 9], [10, 9]]) f.limb([[cx, cy, 1.8], [cx + x * .55, cy + y * .8 - 2, 2.2], [cx + x, cy + y + 2, .8]], 7); f.shade(7, 8, 6, 1, 1).ell(cx, cy, 2.5, 2, 9).outline(1);
+    return m.stamp(f).bake([0, '#3a1f16', '#7a4526', '#a8693a', '#cf9250', 0, '#4f6f2c', '#7d9a3a', '#b4c958', '#d8604a']);
+  });
+  TREES[2] = V.map(([a, b]) => { // burnt tree with embers
+    const t = new Px(36, 44); t.limb([[18, 41, 3.6], [17, 28, 2.8], [19 + a, 16, 1.8], [17 + a, 6, 1]], 3).limb([[17, 27, 2], [9, 19 + b, 1.4], [6, 11, .8]], 3).limb([[18, 22, 1.8], [27, 15 + b, 1.3], [30, 7, .8]], 3).limb([[11, 41, 1.2], [18, 38, 2]], 3).limb([[25, 41, 1.2], [18, 38, 2]], 3).shade(3, 4, 2, 1, 0).rect(19, 30, 1, 6, 5).rect(17, 24, 1, 3, 5).set(8, 17 + b, 5); t.set(27, 13 + b, 5); t.rect(16, 36, 1, 3, 5).outline(1);
+    return t.bake([0, '#17121f', '#2a2335', '#40364e', '#5c5070', '#ff8a2c']);
+  });
+}
+const MARG = 9; let ground = null;
+function paintGround() {
+  const L = G.M.look, B = BIO[L], W = MW + MARG * 2, H = MH + MARG * 2, cv = document.createElement('canvas'); cv.width = W * T; cv.height = H * T; const c = cv.getContext('2d'), R = (col, x, y, w, h) => { c.fillStyle = col; c.fillRect(x, y, w, h); }, inn = (x, y) => x >= 0 && y >= 0 && x < MW && y < MH, wood = B.tree !== 1 && L !== 2;
+  const live = new Set(); for (const k of G.open) for (const q of G.cells[k]) live.add(q); const at = (x, y) => inn(x, y) ? G.grid[y][x] : wood ? 'T' : '#', starts = Object.entries(G.M.routes).map(([k, r]) => ({ k, x: r[0][0], y: r[0][1] })), offmap = (x, y) => starts.find(p => p.x < 0 ? x < 0 && (y === p.y || y === p.y - 1) : p.x > MW ? x >= MW && (y === p.y || y === p.y - 1) : y < 0 && (x === p.x || x === p.x - 1)), trail = (x, y) => inn(x, y) ? G.trail.has(x + ',' + y) : !!offmap(x, y), on = (x, y) => inn(x, y) ? live.has(x + ',' + y) : Object.entries(G.M.routes).some(([k, r]) => G.open.includes(k) && offmap(x, y) && r[0][0] === offmap(x, y).x && r[0][1] === offmap(x, y).y);
+  R(B.ground[0], 0, 0, cv.width, cv.height); for (let i = 0; i < W * H * .34; i++) { const px = Math.floor(hash(i, 21) * cv.width), py = Math.floor(hash(i, 57) * cv.height), rx = 6 + hash(i, 3) * 15, ry = 3 + hash(i, 8) * 6, col = B.ground[hash(i, 77) > .5 ? 1 : 2]; for (let y = -Math.ceil(ry); y <= ry; y++) { const w = Math.round(rx * Math.sqrt(Math.max(0, 1 - (y / ry) ** 2)) + (hash(i, y + 90) - .5) * 4); if (w > 0) R(col, px - w, py + y, w * 2, 1); } }
+  for (let ty = -MARG; ty < MH + MARG; ty++) for (let tx = -MARG; tx < MW + MARG; tx++) {
+    const k = at(tx, ty), X = (tx + MARG) * T, Y = (ty + MARG) * T, h = hash(tx, ty); for (let i = 0; i < 5; i++) R(i % 2 ? B.speck : B.speck2, X + Math.floor(hash(tx * 7 + i, ty * 5) * 15), Y + Math.floor(hash(tx * 3, ty * 11 + i) * 15), i % 3 ? 1 : 2, 1);
+    if (k === '*') for (let i = 0; i < 5; i++) { const x = X + 2 + Math.floor(hash(tx + i, ty) * 11), y = Y + 2 + Math.floor(hash(tx, ty + i) * 11), f = ['#ffffff', '#ffd34d', '#ff9ac0'][i % 3]; R(f, x - 1, y, 3, 1); R(f, x, y - 1, 1, 3); R('#ffb43a', x, y, 1, 1); }
+    if (trail(tx, ty)) { const D = B.dirt, act = on(tx, ty); c.globalAlpha = act ? 1 : .34; R(D[0], X, Y, T, T); for (let i = 0; i < 7; i++) R(D[1 + i % 3 % 2], X + Math.floor(hash(tx * 5 + i, ty * 3) * 13), Y + Math.floor(hash(tx * 2, ty * 9 + i) * 14), 2 + i % 2, 1); const e = (dx, dy) => !trail(tx + dx, ty + dy); if (e(0, -1)) { R(D[3], X, Y, T, 1); for (let i = 0; i < 4; i++) R(D[2], X + i * 4 + 1, Y + 1, 2, 1); } if (e(0, 1)) { R(D[1], X, Y + 15, T, 1); for (let i = 0; i < 4; i++) if (hash(tx + i, ty) > .4) R(B.ground[1], X + i * 4, Y + 14, 3, 2); } if (e(-1, 0)) { R(D[2], X, Y, 1, T); if (h > .5) R(B.ground[1], X, Y + 5, 2, 3); } if (e(1, 0)) { R(D[2], X + 15, Y, 1, T); if (h < .5) R(B.ground[1], X + 14, Y + 9, 2, 3); } c.globalAlpha = 1; if (!act && h > .4) { R(B.speck2, X + 5, Y + 6, 1, 4); R(B.speck, X + 7, Y + 5, 1, 5); R(B.speck2, X + 9, Y + 7, 1, 3); } }
+    else if (k === '#') { const [top, li, fr, dk] = B.cliff, rk = (x, y) => at(x, y) === '#' && !trail(x, y); if (inn(tx, ty)) { blobOn(c, X + 8, Y + 13, 9, 3, 'rgba(0,0,0,.22)'); blobOn(c, X + 8, Y + 8, 8, 6, dk); blobOn(c, X + 8, Y + 7, 7, 5, fr); blobOn(c, X + 7, Y + 6, 5, 3, top); R(li, X + 4, Y + 3, 5, 1); } else { R(top, X, Y, T, T); for (let i = 0; i < 3; i++) R(i % 2 ? li : fr, X + Math.floor(hash(tx + i * 3, ty * 2) * 12), Y + Math.floor(hash(tx * 2, ty + i * 7) * 13), 3, 1); if (!rk(tx, ty + 1) || (ty === -1)) { R(fr, X, Y + 6, T, 10); R(li, X, Y + 5, T, 1); R(dk, X, Y + 14, T, 2); for (let i = 0; i < 3; i++) R(dk, X + 2 + i * 5 + Math.floor(h * 3), Y + 7, 1, 3 + Math.floor(hash(tx + i, ty) * 5)); } if (ty === MH) R(li, X, Y, T, 2); if (tx === MW) R(li, X, Y, 1, T); } }
+  }
+  if (wood) for (let ty = -MARG; ty < MH + MARG; ty++) for (let tx = -MARG; tx < MW + MARG; tx++) if (!inn(tx, ty) && !trail(tx, ty) && !trail(tx, ty - 1)) c.drawImage(TREES[0][Math.floor(hash(tx, ty) * 3)], (tx + MARG) * T - 10, (ty + MARG) * T - 28 + (ty >= MH ? 14 : 0));
+  ground = cv; G.repaint = false;
+}
+function blobOn(g, cx, cy, rx, ry, col) { g.fillStyle = col; cx = Math.round(cx); cy = Math.round(cy); for (let y = -ry; y <= ry; y++) { const w = Math.round(rx * Math.sqrt(Math.max(0, 1 - (y / (ry + .5)) ** 2))); if (w > 0) g.fillRect(cx - w, cy + y, w * 2, 1); } }
+const blob = (x, y, rx, ry, c) => blobOn(ctx, x, y, rx, ry, c);
+function ring(cx, cy, r, col, size = 1, sq = 1, step = 1, off = 0) { ctx.fillStyle = col; const n = Math.max(12, Math.round(r * 6)); let px = null, py = null, q = 0; for (let i = 0; i < n; i++) { const a = i / n * 6.2832, x = Math.round(cx + Math.cos(a) * r), y = Math.round(cy + Math.sin(a) * r * sq); if (x !== px || y !== py) { if (Math.floor((q++ + off) / step) % 2 === 0 || step === 1) ctx.fillRect(x, y, size, size); } px = x; py = y; } }
+const img = (s, x, y) => ctx.drawImage(s, Math.round(x), Math.round(y));
+function drawFrame(r, x, y, dir, k = 1, over = null) { ctx.save(); ctx.translate(Math.round(x), Math.round(y)); if (dir * (r.flip ? -1 : 1) < 0) ctx.scale(-1, 1); ctx.drawImage(over || r.cv, -r.ox * k, -r.oy * k, r.cv.width * k, r.cv.height * k); ctx.restore(); }
+function silhouette(r, col) { r.sil = r.sil || {}; if (r.sil[col]) return r.sil[col]; const c = document.createElement('canvas'); c.width = r.cv.width; c.height = r.cv.height; const g = c.getContext('2d'); g.drawImage(r.cv, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = col; g.fillRect(0, 0, c.width, c.height); return r.sil[col] = c; }
+const EGGC = [['#231a2c', '#c9b48c', '#efe2bf', '#fffbe8', '#8a6a4a'], ['#231a2c', '#7a86a0', '#b4c0d6', '#e4ecf8', '#d8604a'], ['#231a2c', '#1f8f9c', '#4fcfd0', '#b8fff4', '#0d6c80'], ['#231a2c', '#d08b1f', '#ffc94a', '#fff0a0', '#a85f1a']], EGGS = [];
+function buildEggs() { EGGC.forEach(([o, d, m, l, a]) => { const mk = (w, h) => { const p = new Px(w + 2, h + 2), cx = w / 2 + 1, cy = h * .56 + 1; for (let y = 1; y <= h; y++) { const t = 1 - (y - .5) / h, r = (w / 2) * Math.sin(Math.PI * Math.pow(t, .82)) ** .62; for (let x = 0; x < p.w; x++) if (Math.abs(x + .5 - cx) <= r) { const q = (x - cx) * .8 + (y - cy); p.set(x, y, q > h * .28 ? 2 : q < -h * .3 ? 4 : 3); } } for (const [x, y] of [[.3, .5], [.62, .38], [.5, .72]]) p.set(1 + x * w, 1 + y * h, 5); return p.outline(1).bake([0, o, d, m, l, a]); }; EGGS.push([mk(8, 10), mk(5, 7)]); }); }
+const SPR = {};
+function buildSmall() {
+  const nest = (w, h, pal) => { const p = new Px(w, h); p.ell(w / 2, h / 2, w / 2 - 1, h / 2 - 1, 3).ell(w / 2, h / 2 - 1, w / 2 - 6, h / 2 - 5, 2); let r = 7; for (let i = 0; i < w * 2.4; i++) { r = (r * 73 + 41) % 997; const a = r / 997 * 6.283, q = .74 + (i % 5) * .06, x = w / 2 + Math.cos(a) * w / 2 * q, y = h / 2 + Math.sin(a) * h / 2 * q; p.limb([[x, y, .6], [x + (i % 2 ? 3 : -3), y + (i % 3) - 1, .6]], i % 3 ? 4 : i % 2 ? 6 : 5); } return p.outline(1).bake(pal); }; SPR.nest = nest(62, 42, [0, '#2a1810', '#4a2f1c', '#7d5430', '#b98a4e', '#e3c078', '#6fae4a']);
+  SPR.star = art(['....k....', '...kyk...', '...kyk...', 'kkkywykkk', 'kyyywyyyk', '.kyyyyyk.', '..kyyyk..', '.kyyoyyk.', '.kyokoyk.', '.kkk.kkk.'], { k: '#4a2a0a', y: '#ffd34d', w: '#fff7c4', o: '#e09a22' }); SPR.star0 = art(['....k....', '...kyk...', '...kyk...', 'kkkyyykkk', 'kyyyyyyyk', '.kyyyyyk.', '..kyyyk..', '.kyyyyyk.', '.kykkkyk.', '.kkk.kkk.'], { k: '#1a1226', y: '#3a3050' });
+  SPR.lock = art(['..kkkk..', '.kllllk.', '.klkklk.', 'kkkkkkkk', 'kyyyyyyk', 'kyykkyyk', 'kyykkyyk', 'kyyyyyyk', 'kkkkkkkk'], { k: '#1a1226', l: '#b9b4cc', y: '#8c86a6' }); SPR.gem = art(['..kkkk..', '.klloyk.', 'kllooyyk', 'kloobbyk', 'koobbyyk', '.koyyyk.', '..kkkk..'], { k: '#4a2408', l: '#fff0a0', o: '#ffb43a', y: '#d8781e', b: '#7a3a14' });
+  SPR.rock = art(['..kkkk..', '.kllmmk.', 'klmmmmdk', 'kmmmmddk', '.kddddk.', '..kkkk..'], { k: '#1c1a28', l: '#d5d3dc', m: '#9c99ab', d: '#6d6a80' }); SPR.note = art(['..kkkk', '..kbbk', '..kkbk', '..k.k.', 'kkk...', 'kbk...', 'kkk...'], { k: '#1c2a55', b: '#ffd0ea' }); SPR.dot = art(['.k.', 'kyk', '.k.'], { k: '#2a1810', y: '#ffd34d' });
+}
+
+const SIZE = [.42, .47, .54]; const mapX = () => Math.round((VW - MW * T) / 2), mapY = () => 16 + Math.max(0, Math.floor((VH - 16 - 34 - MH * T) / 2));
+function drawDefender(t) {
+  const D = DEFENDERS[t.k], sz = SIZE[t.lv], coat = t.lv < 2 ? 0 : t.evo + 1, pop = t.born < .25 ? Math.round(Math.sin(t.born / .25 * 3.14) * 5) : 0, off = t.sleep > 0;
+  blob(t.x, t.y, 17, 6, 'rgba(0,0,0,.2)'); blob(t.x, t.y - 1, 15, 5, BIO[G.M.look].dirt[2]); blob(t.x, t.y - 1, 13, 4, BIO[G.M.look].dirt[0]); for (let i = 0; i < 7; i++) { const a = i / 7 * 6.28 + t.tx; ctx.fillStyle = i % 2 ? '#b9b093' : '#8c866e'; ctx.fillRect(Math.round(t.x + Math.cos(a) * 14) - 1, Math.round(t.y - 1 + Math.sin(a) * 5) - 1, 3, 2); }
+  if (D.sp === 'ptera') { const n = t.lv === 2 && t.evo === 0 ? 3 : 1, k = [.4, .46, n > 1 ? .4 : .54][t.lv]; for (let i = 0; i < n; i++) { if (t.away > 0 && !off) continue; const fl = Math.sin(t.idle * (off ? .02 : .12) + i * 2); drawFrame(pteraFrame(coat, fl, k), t.x + (i ? (i === 1 ? -11 : 11) : 0), t.y - 20 - (i ? 3 : 8) + (off ? 12 : Math.sin(t.idle * .06 + i) * 2) - pop, t.face); } }
+  else { const [n, f, loop] = off ? ['ko', 0, false] : t.act ? [t.act, t.actT, false] : ['idle', t.idle, true], r = frameOf(D.sp, coat, n, f, sz, loop); if (statBase(t).pack) drawFrame(frameOf(D.sp, 0, t.act ? 'l3' : 'idle', t.act ? t.actT : t.idle + 20, .4, !t.act), t.x - t.face * 9, t.y - 6, t.face); drawFrame(r, t.x, t.y - pop, t.face); }
+  for (let i = 0; i <= t.lv; i++) img(t.lv === 2 ? SPR.dot : SPR.dot, t.x - 5 + i * 4 - (t.lv - 1) * 1.5, t.y + 3); if (off) for (let i = 0; i < 2; i++) { const f = (G.t * .7 + i / 2) % 1; text('z', t.x + t.face * 12 + f * 6, t.y - 22 - f * 12, '#e8f0ff', 1, .5, '#2b3a66'); }
+}
+function drawThief(h) {
+  const D = h.D, y = h.y, faint = D.hidden && h.seen <= 0; if (faint) ctx.globalAlpha = .2; const face = h.scared > 0 ? h.face : h.face;
+  if (D.fly) { blob(h.x, y + 14, 8, 2, 'rgba(0,0,0,.2)'); const r = pteraFrame(D.wing, Math.sin(h.anim * .22), .36); drawFrame(r, h.x, y - 8, face); if (h.flash > 0) drawFrame(r, h.x, y - 8, face, 1, silhouette(r, '#ffffff')); if (h.eggs.length) img(EGGS[h.eggs[0].look][1], h.x - 3, y - 4); }
+  else { const sz = D.size || .38, sp = D.sp || 'thief', n = h.stun > 0 ? 'stun' : h.roaring > 0 ? 'roar' : 'walk', f = h.roaring > 0 ? 16 + G.t * 60 % 20 : h.stun > 0 ? G.t * 60 : h.anim * (D.boss ? 1 : 1.3), r = frameOf(sp, D.coat, n, f, sz, n !== 'roar'); blob(h.x, y + 1, D.boss ? 22 : 9, D.boss ? 4 : 2, 'rgba(0,0,0,.25)'); h.eggs.forEach((e, i) => img(EGGS[e.look][D.boss ? 0 : 1], h.x - face * (D.boss ? 4 - i * 9 : 4) - 3, y - (D.boss ? 46 * sz + 8 : 19 * sz + 11))); drawFrame(r, h.x, y + 1, face); if (h.flash > 0) drawFrame(r, h.x, y + 1, face, 1, silhouette(r, '#ffffff')); }
+  ctx.globalAlpha = 1; if (h.slowT > 0 && !faint && Math.floor(G.t * 6 + h.off) % 3 === 0) { ctx.fillStyle = '#9cd8ff'; ctx.fillRect(Math.round(h.x + Math.sin(G.t * 9) * 5), Math.round(y - 4), 2, 2); } if (h.scared > 0) text('!', h.x, y - 26, '#ffd34d', 1, .5, '#2a1020');
+  if (h.hp < h.max && !faint) { const w = D.boss ? 40 : D.big ? 18 : 13, yy = Math.round(y - (D.boss ? 62 * D.size + 12 : D.fly ? 24 : 24)); ctx.fillStyle = '#1a1226'; ctx.fillRect(Math.round(h.x - w / 2) - 1, yy - 1, w + 2, D.boss ? 5 : 4); ctx.fillStyle = h.hp / h.max > .5 ? '#8ff06a' : h.hp / h.max > .25 ? '#ffd34d' : '#ff5d4a'; ctx.fillRect(Math.round(h.x - w / 2), yy, Math.max(1, Math.round(w * h.hp / h.max)), D.boss ? 3 : 2); }
+}
+function drawHero() {
+  const H = G.hero, [n, f, loop] = H.stun > 0 ? ['stun', G.t * 60, true] : H.act ? [H.act, H.actT, false] : H.move ? ['walk', H.anim * 1.5, true] : ['idle', H.anim, true], r = frameOf('maia', 0, n, f, .5, loop); blob(H.x, H.y + 1, 12, 3, 'rgba(0,0,0,.28)'); ring(H.x, H.y + 1, 14, '#ffe27a', 1, .32, 3, Math.floor(G.t * 8)); drawFrame(r, H.x, H.y + 2, H.face);
+  if (H.go) { const b = Math.floor(G.t * 6) % 2; ring(H.go.x, H.go.y, 4 + b, '#ffe27a', 1, .5); }
+}
+function drawMap(ui) {
+  if (G.repaint || !ground || ground.id !== G) { paintGround(); ground.id = G; } const B = BIO[G.M.look], jx = G.shake > .5 && !calmMotion ? Math.round(rnd(-1, 1) * Math.min(2, G.shake)) : 0, jy = G.shake > .5 && !calmMotion ? Math.round(rnd(-1, 1) * Math.min(2, G.shake)) : 0; ctx.fillStyle = B.ground[2]; ctx.fillRect(0, 0, VW, VH); ctx.save(); ctx.translate(mapX() + jx, mapY() + jy); ctx.drawImage(ground, -MARG * T, -MARG * T);
+  for (const [c, q] of G.cover) { const [x, y] = c.split(',').map(Number); q.t -= 1 / 60; if (q.t > 0) continue; const water = q.kind === 'water', C = water ? ['#2f6f9e', '#4b93bd', '#9fdcf0'] : ['#e8501e', '#ff8a2c', '#ffd75e'], X = x * T, Y = y * T, wet = (a, b) => G.cover.has(a + ',' + b); ctx.fillStyle = C[0]; ctx.fillRect(X, Y, T, T); ctx.fillStyle = C[1]; for (let i = 0; i < 3; i++) ctx.fillRect(X + Math.floor((hash(x + i * 9, y) * 11 + (water ? G.t * 7 : G.t * 2)) % 12), Y + 2 + i * 5, 4, 1); ctx.fillStyle = C[2]; if (!wet(x, y - 1)) ctx.fillRect(X, Y, T, 1); if (!wet(x, y + 1)) ctx.fillRect(X, Y + 15, T, 1); if (!wet(x - 1, y)) ctx.fillRect(X, Y, 1, T); if (!wet(x + 1, y)) ctx.fillRect(X + 15, Y, 1, T); const f = (G.t * .8 + hash(x, y) * 7) % 3; if (f < .6) ctx.fillRect(X + 4 + Math.floor(hash(y, x) * 7), Y + 8, f < .3 ? 2 : 4, 1); }
+  for (const v of G.vents) { blob(v.x, v.y, 12, 5, '#e69a5a'); blob(v.x, v.y, 9, 4, '#ffd98a'); blob(v.x, v.y, 6, 2, '#2f8aa0'); if (v.t < 1.4 && v.on <= 0) for (let i = 0; i < 3; i++) { const f = (G.t * 1.4 + i / 3) % 1; ctx.globalAlpha = 1 - f; blob(v.x + Math.sin(i * 9) * 3, v.y - f * 14, 2 + f * 2, 2, '#ffffff'); } ctx.globalAlpha = 1; }
+  if (ui.placing || ui.sel) { ctx.fillStyle = 'rgba(255,255,255,.13)'; if (ui.placing) for (let y = 0; y < MH - 1; y++) for (let x = 0; x < MW - 1; x++) if ((x + y) % 2 === 0 && '.*'.includes(G.grid[y][x]) && !G.trail.has(x + ',' + y)) ctx.fillRect(x * T, y * T, T, T); }
+  for (const [p, q, B2] of G.links || []) if (ui.sel === p || ui.sel === q || ui.placing) { for (let i = 0; i < 9; i++) { const u = (i + (G.t * 2 % 1)) / 9; ctx.fillStyle = '#ff9ac0'; ctx.fillRect(Math.round(lerp(p.x, q.x, u)), Math.round(lerp(p.y - 8, q.y - 8, u)), 2, 2); } }
+  img(SPR.nest, G.nest.x - 31, G.nest.y - 19); const E = G.eggs.filter(e => e.st === 'nest').sort((a, b) => a.y - b.y); for (const e of E) img(EGGS[e.look][0], e.x - 5, e.y - 7);
+  for (const r of G.rings) { ctx.globalAlpha = 1 - r.t / .36; ring(r.x, r.y, r.r * Math.min(1, .35 + r.t / .34 * .7), r.c, 2, .8); } ctx.globalAlpha = 1;
+  if (ui.sel) { ring(ui.sel.x, ui.sel.y - 8, ui.sel.s.range, '#ffffff', 1, 1, 3, Math.floor(G.t * 10)); }
+  const L = [], add = (y, f) => L.push([y, f]); for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (G.grid[y][x] === 'T') add(y * T + 13, () => { blob(x * T + 8, y * T + 12, 10, 4, 'rgba(0,0,0,.22)'); img(TREES[B.tree][Math.floor(hash(x, y) * 3)], x * T - 10, y * T - 28); }); for (const t of G.team) add(t.y, () => drawDefender(t)); for (const h of G.thieves) if (!h.D.fly) add(h.y, () => drawThief(h)); add(G.hero.y, drawHero);
+  for (const e of G.eggs) if (e.st === 'ground') add(e.y, () => { const hop = Math.abs(Math.sin(G.t * 5)) * 2; blob(e.x, e.y + 2, 5, 2, 'rgba(0,0,0,.28)'); img(EGGS[e.look][0], e.x - 5, e.y - 9 - hop); }); for (const c of G.herd) add(c.y, () => { ctx.globalAlpha = .75; drawFrame(frameOf('cera', 1, 'charge', G.t * 60 + c.off * 3, .42, true), c.x, c.y, c.face || 1); ctx.globalAlpha = 1; }); L.sort((a, b) => a[0] - b[0]); for (const q of L) q[1]();
+  for (const h of G.thieves) if (h.D.fly) drawThief(h); for (const d of G.dives) if (d.t > 0) { const u = d.t < .5 ? (d.t * 2) ** 1.4 : 1 - (d.t - .5) * 2, x = lerp(d.x, d.tx, u), y = lerp(d.y, d.ty, u) - Math.sin(u * 3.14) * 12; drawFrame(pteraFrame(d.coat, d.t < .5 ? .9 : Math.sin(G.t * 26), d.coat === 1 ? .4 : .46), x, y, (d.tx >= d.x ? 1 : -1) * (d.t < .5 ? 1 : -1)); if (d.S.splash && d.t < .5) img(SPR.rock, x - 4, y + 5); }
+  for (const s of G.shots) { if (s.kind === 'rock') { img(SPR.rock, s.x - 4, s.y - 3); continue; } const a = Math.atan2(s.vy, s.vx); for (let i = 0; i < 8; i++) { ctx.fillStyle = s.kind === 'spike' ? (i < 2 ? '#2a1a1a' : '#fff3d6') : ['#ffffff', '#ffb43a', '#ffb43a', '#c4781e'][i >> 1]; const w = s.kind === 'spike' ? 1 + (i > 4) : 2; ctx.fillRect(Math.round(s.x - Math.cos(a) * i), Math.round(s.y - Math.sin(a) * i), w, w); } }
+  for (const v of G.vents) if (v.on > 0) { const h = Math.min(1, (1.1 - v.on) * 7) * Math.min(1, v.on * 5) * 46; for (let i = 0; i < h; i += 2) { const w = 5 + i * .07 + Math.sin(i * .4 - G.t * 40) * 1.4; ctx.fillStyle = '#4fb4d0'; ctx.fillRect(Math.round(v.x - w), Math.round(v.y - i), Math.round(w * 2), 2); ctx.fillStyle = '#d8f8ff'; ctx.fillRect(Math.round(v.x - w * .4), Math.round(v.y - i), Math.round(w * .8), 2); } blob(v.x, v.y - h, 9, 4, '#ffffff'); }
+  for (const b of G.bits) { if (b.note) img(SPR.note, b.x, b.y); else if (b.dust) { ctx.globalAlpha = Math.min(1, b.t * 3); blob(b.x, b.y, 2, 2, B.dust); ctx.globalAlpha = 1; } else { ctx.fillStyle = b.c; ctx.fillRect(Math.round(b.x), Math.round(b.y), b.t > .25 ? 2 : 1, b.t > .25 ? 2 : 1); } } for (const e of G.eggs) if (e.st === 'fly') { img(EGGS[e.look][0], e.x - 5, e.y - 7); ctx.fillStyle = '#fff6c8'; ctx.fillRect(Math.round(e.x - 7 + rnd(4)), Math.round(e.y + 4), 1, 1); }
+  if (B.tint) { ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = B.tint; ctx.fillRect(-300, -100, VW + 600, VH + 200); ctx.globalCompositeOperation = 'lighter'; for (const [x, y, r, c] of [[G.nest.x, G.nest.y, 60, '255,190,90'], [G.hero.x, G.hero.y - 8, 34, '255,220,150']]) { const g = ctx.createRadialGradient(x, y, 2, x, y, r); g.addColorStop(0, `rgba(${c},.34)`); g.addColorStop(1, `rgba(${c},0)`); ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2); } ctx.globalCompositeOperation = 'source-over'; }
+  if (G.phase === 'build') for (const k of nextOpen()) { const r = G.routes[k], n = Math.floor(r.len / 42); for (let i = 0; i < n; i++) { const s = (i * 42 + G.t * 26) % r.len, p = along(r, s); if (p.x < 2 || p.y < 2 || p.x > MW * T - 2) continue; ctx.save(); ctx.translate(Math.round(p.x), Math.round(p.y)); ctx.rotate(Math.atan2(p.dy, p.dx)); ctx.fillStyle = 'rgba(255,255,255,.6)'; for (let j = 0; j < 4; j++) ctx.fillRect(-j, -j * 1 - .5 | 0, 2, 1), ctx.fillRect(-j, j, 2, 1); ctx.restore(); } }
+  if (ui.placing) { const p = ui.ghost; if (p) { const ok = canBuild(p.tx, p.ty) && G.amber >= DEFENDERS[ui.placing].cost, x = (p.tx + 1) * T, y = (p.ty + 1) * T; ctx.fillStyle = ok ? 'rgba(143,240,168,.42)' : 'rgba(255,93,74,.45)'; ctx.fillRect(p.tx * T, p.ty * T, T * 2, T * 2); ring(x, y + 1, DEFENDERS[ui.placing].lv[0].range, ok ? '#ffffff' : '#ff8a7a', 1, 1, 3, Math.floor(G.t * 10)); ctx.globalAlpha = .8; if (ui.placing === 'ptera') drawFrame(pteraFrame(0, Math.sin(G.t * 6), .4), x, y - 16, 1); else drawFrame(frameOf(DEFENDERS[ui.placing].sp, 0, 'idle', 0, SIZE[0], false), x, y + 9, x > G.nest.x ? -1 : 1); ctx.globalAlpha = 1; if (ok) for (const B2 of TEAMS) for (const t of G.team) if (((B2.a === ui.placing && B2.b === t.k) || (B2.b === ui.placing && B2.a === t.k)) && Math.hypot(t.x - x, t.y - y - 9) <= 47) { ring(t.x, t.y - 8, 15, '#ff9ac0', 1, 1, 2); text(B2.name + '!', x, y - 34, '#ffb8d4', 1, .5, '#4a1030'); } } }
+  for (const f of G.floats) { ctx.globalAlpha = f.t > .9 ? (1.25 - f.t) / .35 : 1; text(f.s, clamp(f.x, textW(f.s) / 2 + 3, MW * T - textW(f.s) / 2 - 3), Math.max(3, f.y), f.c, 1, .5, '#1a1226'); ctx.globalAlpha = 1; } ctx.restore();
+}
+const nextOpen = () => { const s = G.M.stages.find(s => s.wave === G.wave + 1); return s ? s.open : G.open; };
+
+/* ============================================================
+   7. MENUS, BUILDING CONTROLS, AND THE MAIN LOOP
+   ============================================================ */
+let screenName = 'title', uiPrev = [], uiNow = [], focusId = null, todo = null, clock = 0, fade = 0, helpPage = 0, helpBack = 'title', mapSel = 0, result = null, coachStep = 0;
+const calmMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches, UI = { placing: null, sel: null, ghost: null, tipFor: null };
+const cx0 = () => Math.round(VW / 2), top0 = () => Math.max(0, Math.round((VH - 232) / 2));
+function go(name) { screenName = name; focusId = null; uiPrev = []; fade = 1; }
+function btn(id, x, y, w, h, label, fn, o = {}) {
+  x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h); const over = !mouse.touch && mouse.seen && mouse.x >= x && mouse.x < x + w && mouse.y >= y && mouse.y < y + h, foc = usedKeys && !o.skip && focusId === id, on = (over || foc) && !o.off; uiNow.push({ id, x, y, w, h, fn, off: o.off, skip: o.skip });
+  if (mouse.click && mouse.x >= x - 1 && mouse.x < x + w + 1 && mouse.y >= y - 1 && mouse.y < y + h + 1) { mouse.click = false; if (o.off) { Snd.play('no'); if (o.why) G.say = { s: o.why, t: 2 }; } else todo = fn; }
+  const c = o.off ? ['#4a4a3c', '#5a5a4a', '#9a9a84'] : o.gold ? ['#f0a52e', '#ffd97a', '#3a1f0c'] : o.pink ? ['#b8487a', '#e07aa8', '#ffffff'] : o.on ? ['#e8e0b0', '#ffffff', '#2a3a1c'] : ['#3f7a4a', '#62a868', '#ffffff'], lift = on ? 1 : 0; box(x, y - lift + 2, w, h, '#1a1226', '#1a1226'); box(x, y - lift, w, h, on ? c[1] : c[0], '#1a1226', o.off ? null : on ? '#ffffff' : c[1]);
+  if (foc) { ctx.fillStyle = '#ffffff'; for (const [a, b] of [[x - 2, y - 3], [x + w - 1, y - 3], [x - 2, y + h], [x + w - 1, y + h]]) ctx.fillRect(a, b, 3, 2); } if (label) text(label, x + w / 2 + .5, y + h / 2 - 3 - lift, c[2], 1, .5); return on || over;
+}
+function navKeys() {
+  const L = uiPrev.filter(b => !b.skip && !b.off); if (!L.length) return; let cur = L.find(b => b.id === focusId); const dir = hit('ArrowRight', 'KeyD') ? [1, 0] : hit('ArrowLeft', 'KeyA') ? [-1, 0] : hit('ArrowDown', 'KeyS') ? [0, 1] : hit('ArrowUp', 'KeyW') ? [0, -1] : null; if (!cur) { cur = L.find(b => b.id === 'main') || L[0]; focusId = cur.id; }
+  if (dir) { let best = null, bs = 1e9; for (const b of L) { if (b === cur) continue; const dx = b.x + b.w / 2 - cur.x - cur.w / 2, dy = b.y + b.h / 2 - cur.y - cur.h / 2, al = dx * dir[0] + dy * dir[1], off = Math.abs(dx * dir[1]) + Math.abs(dy * dir[0]); if (al <= 3) continue; const s = al + off * 2.2; if (s < bs) { bs = s; best = b; } } if (best) { focusId = best.id; Snd.play('click'); } } if (hit('Enter', 'Space')) todo = cur.fn;
+}
+function backdrop(a, b) { ctx.fillStyle = a; ctx.fillRect(0, 0, VW, VH); const o = calmMotion ? 0 : Math.floor(clock * 6) % 36; ctx.fillStyle = b; for (let y = -1; y < VH / 36 + 1; y++) for (let x = -1; x < VW / 36 + 1; x++) { const X = x * 36 + (y % 2 ? 18 : 0) + o, Y = y * 36 + o; ctx.fillRect(X + 10, Y + 12, 4, 8); ctx.fillRect(X + 16, Y + 8, 4, 10); ctx.fillRect(X + 22, Y + 12, 4, 8); ctx.fillRect(X + 13, Y + 20, 10, 6); } }
+const stars = (n, x, y) => { for (let i = 0; i < 3; i++) img(i < n ? SPR.star : SPR.star0, x + i * 10, y); };
+const looped = n => Math.floor(clock * 60) % n;
+function icon(k, x, y, sz = .4, coat = 0) { if (k === 'ptera') drawFrame(pteraFrame(coat, .5, sz), x, y - 11, 1); else drawFrame(frameOf(DEFENDERS[k].sp, coat, 'idle', 0, sz, false), x, y, 1); }
+const mine = n => DORDER.slice(0, MAPS[n].unlock);
+
+/* ---------- title ---------- */
+function drawTitle() {
+  const gy = Math.round(VH * .7), bands = ['#6fc0e8', '#8ed0ee', '#aedff2', '#d0ecf2', '#f2f0dc']; bands.forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(0, Math.floor(gy * i / 5), VW, VH); }); blob(VW * .82, gy * .26, 17, 17, '#fff6c8'); blob(VW * .82, gy * .26, 13, 13, '#ffe27a');
+  const cloud = (x, y, s) => { for (const [dx, dy, r] of [[-14, 2, 8], [-4, -3, 11], [9, 0, 9], [19, 3, 6]]) blob(x + dx * s, y + dy * s, Math.round(r * s), Math.round(r * s * .62), '#ffffff'); }; for (let i = 0; i < 4; i++) cloud(((i * 137 + clock * (3 + i)) % (VW + 80)) - 40, 26 + (i * 31) % 60, .8 + (i % 3) * .25);
+  const hill = (base, amp, f, c, sh, hi) => { for (let x = 0; x < VW; x += 2) { const h = Math.sin((x + sh) * f) * amp + Math.sin((x + sh) * f * 2.3 + 1) * amp * .5; ctx.fillStyle = c; ctx.fillRect(x, Math.round(base - h), 2, VH); ctx.fillStyle = hi; ctx.fillRect(x, Math.round(base - h), 2, 2); } }; hill(gy - 24, 11, .016, '#7ab0a0', 60, '#94c4b0'); hill(gy - 8, 7, .027, '#5a9a68', 10, '#78b47c'); for (let i = 0; i < Math.ceil(VW / 44) + 1; i++) img(TREES[0][i % 3], i * 44 - 14 + hash(i, 2) * 12, gy - 41 + hash(i, 5) * 5); ctx.fillStyle = '#67a05a'; ctx.fillRect(0, gy, VW, VH); ctx.fillStyle = '#8ac070'; ctx.fillRect(0, gy, VW, 2); ctx.fillStyle = '#c49a62'; ctx.fillRect(0, gy + 26, VW, 21); ctx.fillStyle = '#8a663a'; ctx.fillRect(0, gy + 26, VW, 1); ctx.fillStyle = '#d8b27c'; ctx.fillRect(0, gy + 46, VW, 1); for (let x = 0; x < VW; x += 6) { const h = hash(x, 1); ctx.fillStyle = h > .5 ? '#82b96c' : '#548649'; ctx.fillRect(x, gy + 5 + Math.floor(h * 18), 3, 1); ctx.fillStyle = h > .5 ? '#d8b27c' : '#a47c4a'; ctx.fillRect(x, gy + 29 + Math.floor(h * 15), 3, 1); }
+  const c = cx0(); img(SPR.nest, c - 31, gy - 6); [[-14, 6], [0, 2], [13, 7], [-6, 12], [7, 13]].forEach(([x, y], i) => img(EGGS[i % 4][0], c + x - 5, gy + y - 4)); blob(c - 66, gy + 18, 20, 4, 'rgba(0,0,0,.2)'); drawFrame(frameOf('maia', 0, clock % 7 > 5.6 ? 'roar' : 'idle', clock % 7 > 5.6 ? (clock % 7 - 5.6) * 32 : looped(5200), 1, clock % 7 <= 5.6), c - 70, gy + 19, 1);
+  icon('cera', c + 92, gy + 16, .8); drawFrame(frameOf('stego', 0, 'idle', looped(5600), .7, true), c + 160, gy + 12, -1); drawFrame(pteraFrame(0, Math.sin(clock * 6), .8), c + 120 + Math.sin(clock * .7) * 40, gy - 74 + Math.sin(clock * 1.3) * 8, Math.cos(clock * .7) > 0 ? 1 : -1); for (let i = 0; i < 4; i++) { const u = ((clock * 22 + i * 58) % (VW + 90)) - 40; drawFrame(frameOf('thief', [0, 1, 4, 5][i], 'walk', looped(3200) * 1.4 + i * 9, .5, true), u, gy + 42, 1); }
+  const line = (s, y, k, col, lo) => { for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2], [-2, 2], [2, 2], [0, 5], [-2, 5], [2, 5]]) text(s, VW / 2 + dx, y + dy, '#1c3322', k, .5); text(s, VW / 2, y + 3, lo, k, .5); text(s, VW / 2, y, col, k, .5); }; const y0 = Math.max(8, Math.round(VH * .05)); line('NEST', y0, 5, '#ffd34d', '#d8781e'); line('DEFENDERS', y0 + 41, 5, '#ffffff', '#5a9a68'); const B = (id, i, s, fn, o) => btn(id, c - 154 + i * 104, VH - 25, 100, 19, s, fn, o); B('main', 0, 'Play', () => go('maps'), { gold: 1 }); B('help', 1, 'How to play', () => { helpPage = 0; helpBack = 'title'; go('help'); }); B('snd', 2, Save.muted ? 'Sound: off' : 'Sound: on', toggleMute);
+  if (/\/nest-defenders(\.html)?$/i.test(location.pathname)) btn('all', 5, 4, 76, 15, '< All games', () => { location.href = 'index.html'; }); // only shown in the TheBros site
+  if (matchMedia('(pointer: coarse)').matches && VH > VW) text('Turn sideways for a bigger view', VW / 2, Math.round(VH * .4), '#1c3322', 1, .5);
+}
+
+/* ---------- choosing a map ---------- */
+function drawMaps() {
+  backdrop('#2f5a3c', '#376646'); const c = cx0(), t = top0(); text('Choose a nest to defend', c, t + 6, '#ffe27a', 2, .5, '#1a2a1c');
+  MAPS.forEach((M, i) => { const x = c - 190 + (i % 3) * 129, y = t + 32 + Math.floor(i / 3) * 80, open = i < Save.open, s = Save.stars[i] || 0; const on = btn('m' + i, x, y, 122, 72, '', () => { mapSel = i; beginMap(i, false); }, { off: !open, gold: open && !s && i === Save.open - 1 }); thumb(i, x + 6, y + 6, open); text(M.name, x + 61, y + 45, open ? (open && !s && i === Save.open - 1 ? '#3a1f0c' : '#ffffff') : '#9a9a84', 1, .5); if (open) { stars(s, x + 8, y + 57); text(Save.best[i] ? 'Best: ' + Save.best[i] : `${M.waves.length} waves`, x + 115, y + 58, open && !s && i === Save.open - 1 ? '#6a3a10' : '#cfe8c8', 1, 1); } else img(SPR.lock, x + 57, y + 57); });
+  btn('back', c - 190, t + 200, 70, 19, 'Title', () => go('title')); btn('easy', c - 112, t + 200, 144, 19, 'Thieves: ' + (Save.easy ? 'easygoing' : 'normal'), () => { Save.easy = !Save.easy; save(); }); const e = Object.keys(Save.stars).map(Number).filter(i => Save.stars[i]); btn('end', c + 40, t + 200, 150, 19, e.length ? 'Endless: ' + MAPS[Math.max(...e)].name : 'Win a map for Endless', () => beginMap(Math.max(...e), true), { off: !e.length, skip: !e.length }); if (hit('Escape')) go('title');
+}
+function thumb(i, x, y, open) { const M = MAPS[i], B = BIO[M.look], rows = M.grid.trim().split('\n'); ctx.fillStyle = open ? B.ground[0] : '#5a5a4a'; ctx.fillRect(x, y, 110, 34); const sx = 110 / MW, sy = 34 / MH, P = (a, b, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(Math.round(x + a * sx), Math.round(y + b * sy), Math.max(1, Math.round(w * sx)), Math.max(1, Math.round(h * sy))); }; if (!open) return; rows.forEach((r, b) => [...r].forEach((k, a) => { if (k === 'T') P(a, b, 1, 1, B.tree === 1 ? '#7d9a3a' : B.tree === 2 ? '#40364e' : '#3f8445'); if (k === '#') P(a, b, 1, 1, B.cliff[2]); })); for (const k in M.routes) { const R = M.routes[k]; for (let j = 1; j < R.length; j++) { const [x0, y0] = R[j - 1], [x1, y1] = R[j]; const a = clamp(Math.min(x0, x1) - .8, 0, MW), b = clamp(Math.min(y0, y1) - .8, 0, MH); P(a, b, Math.min(MW, Math.max(x0, x1) + .8) - a, Math.min(MH, Math.max(y0, y1) + .8) - b, B.dirt[0]); } } const n = Object.values(M.routes)[0].slice(-1)[0]; P(n[0] - 1.2, n[1] - 1.2, 2.4, 2.4, '#5a3a1c'); P(n[0] - .6, n[1] - .7, 1.2, 1.2, '#ffd34d'); }
+function beginMap(i, endless) { mapSel = i; startMap(i, endless); teamUp(); UI.placing = UI.sel = UI.ghost = null; frameCache.clear(); go('play'); if (!endless && i > 0) G.say = { s: G.M.tip, t: 7 }; if (!Save.stars[i] && i > 0 && !endless) { const k = mine(i).slice(-1)[0]; if (!mine(i - 1).includes(k)) G.say = { s: `New defender: ${DEFENDERS[k].name}! ${DEFENDERS[k].job}.`, t: 7 }; } }
+
+/* ---------- playing ---------- */
+function drawPlay(dt) {
+  const H = G.hero, inp = { x: (held('ArrowRight', 'KeyD') ? 1 : 0) - (held('ArrowLeft', 'KeyA') ? 1 : 0), y: (held('ArrowDown', 'KeyS') ? 1 : 0) - (held('ArrowUp', 'KeyW') ? 1 : 0), roar: hit('Space') }; const n = Save.fast ? 2 : 1; for (let i = 0; i < n; i++) { stepGame(dt, inp); inp.roar = false; }
+  if (UI.sel && !G.team.includes(UI.sel)) UI.sel = null; const mx = mouse.x - mapX(), my = mouse.y - mapY(), inMap = mx >= 0 && my >= 0 && mx < MW * T && my < MH * T, over = G.phase === 'won' || G.phase === 'lost';
+  if (UI.placing && !mouse.touch && inMap) UI.ghost = snapSpot(mx, my); drawMap(UI); drawTop(); if (!over) { drawBar(); drawHints(); }
+  if (mouse.click && inMap && !over) { mouse.click = false; clickMap(mx, my); } if (!over) { DORDER.forEach((k, i) => { if (hit('Digit' + (i + 1), 'Numpad' + (i + 1)) && mine(G.n).includes(k)) choose(k); }); if (hit('Escape') || hit('KeyP')) { if (UI.placing || UI.sel) { UI.placing = UI.sel = null; } else go('pause'); } if (hit('Enter', 'KeyN') && G.phase === 'build' && !todo) callWave(); if (hit('KeyF')) { Save.fast = !Save.fast; save(); } if (hit('KeyM')) toggleMute(); }
+  if (over && G.over > 1.9) finishMap();
+}
+function choose(k) { UI.sel = null; UI.placing = UI.placing === k ? null : k; UI.ghost = null; UI.since = clock; Snd.play('click'); if (UI.placing && mouse.touch) UI.ghost = suggestSpot(); }
+function snapSpot(x, y) { // the spot under the pointer, or a good one right next to it
+  const tx = clamp(Math.round(x / T) - 1, 0, MW - 2), ty = clamp(Math.round(y / T) - 1, 0, MH - 2); if (canBuild(tx, ty)) return { tx, ty }; let best = null, bs = 1e9; for (let b = ty - 1; b <= ty + 1; b++) for (let a = tx - 1; a <= tx + 1; a++) if (a <= MW - 2 && b <= MH - 2 && canBuild(a, b)) { const d = Math.hypot((a + 1) * T - x, (b + 1) * T - y); if (d < bs) { bs = d; best = { tx: a, ty: b }; } } return best || { tx, ty };
+}
+function suggestSpot() { let best = null, bs = 1e9; for (let y = 0; y < MH - 1; y++) for (let x = 0; x < MW - 1; x++) if (canBuild(x, y)) { const d = Math.hypot(x - 12, y - 6); if (d < bs) { bs = d; best = { tx: x, ty: y }; } } return best; }
+function clickMap(x, y) {
+  if (UI.placing) { const p = snapSpot(x, y); if (mouse.touch) { UI.ghost = p; Snd.play('click'); return; } tryBuild(p); return; }
+  const t = G.team.filter(t => Math.abs(t.x - x) < 17 && y > t.y - 34 && y < t.y + 8).sort((a, b) => Math.hypot(a.x - x, a.y - 12 - y) - Math.hypot(b.x - x, b.y - 12 - y))[0]; if (t) { UI.sel = UI.sel === t ? null : t; Snd.play('click'); return; } if (UI.sel) { UI.sel = null; } G.hero.go = { x: clamp(x, 8, MW * T - 8), y: clamp(y, 10, MH * T - 4) }; G.hero.stuck = 0;
+}
+function tryBuild(p) { const D = DEFENDERS[UI.placing]; if (!canBuild(p.tx, p.ty)) { Snd.play('no'); G.say = { s: 'Build on open ground, not on the trail.', t: 2 }; return; } if (G.amber < D.cost) { Snd.play('no'); return; } build(UI.placing, p.tx, p.ty); if (!held('ShiftLeft', 'ShiftRight') || G.amber < D.cost) UI.placing = null; UI.ghost = null; }
+function callWave() { if (startWave()) { UI.placing = null; if (G.wave === 1) coachStep = 0; } }
+
+function drawTop() {
+  ctx.fillStyle = '#1f3324'; ctx.fillRect(0, 0, VW, 15); ctx.fillStyle = '#3a5a42'; ctx.fillRect(0, 15, VW, 1); let x = 5; for (let i = 0; i < EGG_COUNT; i++) { const st = i < eggsLeft() ? (i < G.eggs.filter(e => e.st === 'nest' || e.st === 'fly').length ? 1 : 2) : 0; if (st === 0) { ctx.globalAlpha = .28; img(EGGS[i % 4][1], x + i * 8, 3); ctx.globalAlpha = 1; } else { img(EGGS[i % 4][1], x + i * 8, 3 - (st === 2 && Math.floor(G.t * 6) % 2 ? 1 : 0)); if (st === 2) { ctx.fillStyle = '#ff5d4a'; ctx.fillRect(x + i * 8 + 1, 13, 5, 1); } } }
+  x += 90; img(SPR.gem, x, 4); text(Math.floor(G.amber), x + 11, 4, '#ffd97a', 1, 0); const L = G.M.waves.length, w = G.endless ? `Wave ${Math.max(1, G.wave)}` : `Wave ${Math.max(G.phase === 'build' ? Math.min(L, G.wave + 1) : 1, G.wave)} of ${L}`; text(w, VW / 2 + 4, 3, '#ffffff', 1, .5);
+  if (G.phase === 'wave') { const left = G.queue.length + G.thieves.filter(h => h.dir > 0).length, u = 1 - left / G.total; ctx.fillStyle = '#12201a'; ctx.fillRect(Math.round(VW / 2 - 34), 13, 76, 2); ctx.fillStyle = '#ff9a5a'; ctx.fillRect(Math.round(VW / 2 - 34), 13, Math.round(76 * clamp(u, 0, 1)), 2); } const H = G.hero; text('Mama Lv ' + H.lv, VW - 96, 4, '#ffb27a', 1, 1);
+  btn('fast', VW - 91, 1, 26, 12, Save.fast ? '2x' : '1x', () => { Save.fast = !Save.fast; save(); }, { skip: 1, on: Save.fast }); btn('mu', VW - 62, 1, 18, 12, '', toggleMute, { skip: 1 }); speaker(VW - 57, 4); btn('pz', VW - 41, 1, 36, 12, 'Menu', () => go('pause'), { skip: 1 });
+}
+function drawBar() {
+  const y = VH - 33; ctx.fillStyle = '#1f3324'; ctx.fillRect(0, y - 1, VW, 34); ctx.fillStyle = '#4a7052'; ctx.fillRect(0, y - 1, VW, 1); if (UI.sel) { drawInfo(UI.sel, y); return; } const L = mine(G.n), w = 40, x0 = 4; let tip = null;
+  DORDER.forEach((k, i) => { const x = x0 + i * (w + 2), D = DEFENDERS[k], has = L.includes(k), can = G.amber >= D.cost; if (!has) { box(x, y + 2, w, 28, '#2a3a2e', '#1a1226'); img(SPR.lock, x + 16, y + 11); return; } if (btn('d' + i, x, y + 2, w, 28, '', () => choose(k), { skip: 1, on: UI.placing === k, off: !can, why: 'Not enough amber yet.' })) tip = k; ctx.save(); ctx.beginPath(); ctx.rect(x + 1, y + 3, w - 2, 18); ctx.clip(); if (!can) ctx.globalAlpha = .45; icon(k, x + (k === 'ptera' ? 18 : 19), y + 21, k === 'brach' ? .27 : k === 'rex' ? .32 : .34); ctx.restore(); ctx.globalAlpha = 1; const c = can ? (UI.placing === k ? '#2a3a1c' : '#ffe9a8') : '#9a9a84'; text(D.cost, x + w - 3, y + 21, c, 1, 1); text(i + 1, x + 3, y + 21, can ? (UI.placing === k ? '#5a6a4a' : '#a8d8a8') : '#7a7a68'); });
+  const rx = x0 + 7 * (w + 2) + 2, rw = VW - rx - 4; if (UI.placing && mouse.touch) { btn('ok', rx, y + 2, rw / 2 - 2, 28, 'Build', () => UI.ghost && tryBuild(UI.ghost), { gold: 1, skip: 1 }); btn('no', rx + rw / 2, y + 2, rw / 2, 28, 'Cancel', () => { UI.placing = null; }, { skip: 1 }); }
+  else if (G.phase === 'build') { btn('main', rx, y + 2, rw, 28, G.wave ? 'Next wave' : 'Start wave', callWave, { gold: 1, skip: 1 }); } else { const H = G.hero, r = clamp(1 - H.roar / HERO.roarWait, 0, 1), ok = H.roar <= 0; btn('roar', rx, y + 2, rw, 28, '', heroRoar, { skip: 1, pink: ok, off: !ok }); if (!ok) { ctx.fillStyle = '#8a4a6a'; ctx.fillRect(Math.round(rx + 2), y + 25, Math.round((rw - 4) * r), 3); } text('ROAR!', rx + rw / 2, y + (touchMode ? 12 : 7), ok ? '#fff' : '#9a9a84', 1, .5); if (!touchMode) text('Space', rx + rw / 2, y + 17, ok ? '#ffd0e4' : '#7a7a68', 1, .5); }
+  const k = tip || (UI.placing && clock - UI.since < 3 && !(UI.ghost && UI.ghost.ty > 5) ? UI.placing : null); if (k) { const D = DEFENDERS[k], S = D.lv[0], pal = TEAMS.filter(t => t.a === k || t.b === k).map(t => t.a === t.b ? 'another ' + DEFENDERS[k].name : DEFENDERS[t.a === k ? t.b : t.a].name), w2 = Math.min(VW - 8, 330); box(4, y - 40, w2, 36, '#fff3d6', '#2a1420'); text(D.name + ': ' + D.job, 10, y - 35, '#a3402f'); text(`Hit ${S.dmg}   Speed ${(1 / S.rate).toFixed(1)}   Range ${Math.round(S.range / 16 * 10) / 10}` + (S.air ? '   Hits flyers' : ''), 10, y - 24, '#3a1f2c'); if (pal.length) text('Likes to stand by ' + pal.join(' or '), 10, y - 13, '#b8487a'); }
+}
+function drawInfo(t, y) {
+  const D = DEFENDERS[t.k], S = t.s, st = statBase(t), nm = t.lv === 2 ? st.name : D.name + ' Lv ' + (t.lv + 1), sx = VW - 48; btn('cl', VW - 20, y + 2, 16, 28, 'X', () => { UI.sel = null; }, { skip: 1 }); btn('se', sx - 24, y + 2, 48, 28, '', () => { sell(t); UI.sel = null; }, { skip: 1 }); text('Sell', sx, y + 7, '#fff', 1, .5); text('+' + sellFor(t), sx, y + 17, '#ffe9a8', 1, .5); const right = sx - 28;
+  text(nm, 6, y + 4, '#ffe27a'); text(`Hit ${Math.round(S.dmg)}  Range ${(S.range / 16).toFixed(1)}`, 6, y + 14, '#cfe8c8'); if (t.pals.length) text(t.pals[0] + '!', 6, y + 24, '#ffb8d4'); else if (t.lv === 2) text(`${(1 / S.rate).toFixed(1)} hits a second`, 6, y + 24, '#9ac0a0');
+  const x = 124; if (t.lv === 0) { const c = nextCost(t), ok = G.amber >= c; btn('up', x, y + 2, 116, 28, '', () => upgrade(t), { gold: ok, off: !ok, skip: 1, why: 'Not enough amber yet.' }); text('Grow to level 2', x + 58, y + 7, ok ? '#3a1f0c' : '#9a9a84', 1, .5); text(c + ' amber', x + 58, y + 17, ok ? '#7a4a10' : '#7a7a68', 1, .5); if (x + 122 + textW(D.fact) < right) text(D.fact, x + 122, y + 12, '#9ac0a0'); else para(D.fact, x + 122, y + 4, right - x - 124, '#9ac0a0', 0, null, 9); }
+  else if (t.lv === 1) { const w = Math.floor((right - x - 4) / 2); let tip = null; D.evo.forEach((e, i) => { const X = x + i * (w + 3), ok = G.amber >= e.cost; if (btn('e' + i, X, y + 2, w, 28, '', () => upgrade(t, i), { pink: ok, off: !ok, skip: 1, why: 'Not enough amber yet.' })) tip = i; ctx.save(); ctx.beginPath(); ctx.rect(X + 1, y + 3, 28, 25); ctx.clip(); icon(t.k, X + 13, y + 27, .32, i + 1); ctx.restore(); const nmw = wrap(e.name, w - 30); nmw.forEach((l, q) => text(l, X + 30, y + (nmw.length > 1 ? 4 : 7) + q * 8, ok ? '#fff' : '#9a9a84')); text(e.cost, X + 30, y + (nmw.length > 1 ? 21 : 18), ok ? '#ffe9a8' : '#7a7a68'); }); const s = tip === null ? 'Pick how your defender evolves!' : D.evo[tip].name + ': ' + D.evo[tip].tip; const W = textW(s) + 12; box(x, y - 18, W, 14, '#fff3d6', '#2a1420'); text(s, x + 6, y - 14, '#3a1f2c'); }
+  else { text('Fully evolved!', x, y + 6, '#ff9ac0'); text(st.tip, x, y + 17, '#cfe8c8'); }
+}
+function coach() { if (G.n !== 0 || G.endless) return null; if (G.phase === 'build' && G.wave === 0) { if (!G.team.length) return UI.placing ? (mouse.touch ? 'Tap open ground by the trail, then press Build.' : 'Click open ground right beside the trail.') : (mouse.touch ? 'Tap the Velociraptor at the bottom.' : 'Click the Velociraptor at the bottom, or press 1.'); if (G.amber >= 50) return 'Add another next to it. Raptors love a pack!'; return 'Ready? Press Start wave!'; }
+  if (G.phase === 'wave' && G.wave === 1 && G.waveT < 9) return mouse.touch ? 'Tap the ground to move Mama Maia. She bites thieves by herself!' : 'Move Mama Maia with the arrow keys or WASD. She bites by herself!'; if (G.eggs.some(e => e.st === 'held')) return 'They grabbed an egg! Stop them before they leave!'; if (G.eggs.some(e => e.st === 'ground')) return 'Run Mama over the egg to send it home!'; if (G.phase === 'build' && G.wave === 1) return mouse.touch ? 'Tap a defender to help it grow stronger.' : 'Click a defender to help it grow stronger.'; if (G.phase === 'build' && G.wave === 2) return 'At level 2, you can choose how it evolves.'; return null; }
+function drawHints() {
+  const y = mapY(); if (G.banner) { const b = G.banner, k = b.small ? 1 : 3, yy = VH * .34 + (b.t < .15 ? (1 - b.t / .15) * -24 : 0); if (b.small) { const w = textW(b.s, 1) + 18; box(VW / 2 - w / 2, yy - 5, w, 18, '#1f3324', '#12201a', '#4a7052'); } text(b.s, VW / 2, yy, b.c, k, .5, '#1a2a1c'); }
+  const s = G.say ? G.say.s : coach(); if (s && !UI.sel) { const ls = wrap(s, Math.min(VW - 60, 300)), w = Math.max(...ls.map(l => textW(l))) + 12, X = VW / 2 - w / 2, k = G.say && G.say.k && THIEVES[G.say.k]; box(X, y + 4, w, ls.length * 10 + 5, k ? '#ffe0d6' : '#fff3d6', '#2a1420'); ls.forEach((l, i) => text(l, VW / 2, y + 8 + i * 10, k ? '#8a2a20' : '#3a1f2c', 1, .5)); }
+  if (G.phase === 'build' && !UI.sel && !UI.placing) { const P = parse(waveOf(G.wave + 1)), W = P.length * 36 + 40, X = VW - W - 5, Y = VH - 60; box(X, Y, W, 24, '#1f3324', '#12201a', '#4a7052'); text('Next', X + 6, Y + 9, '#cfe8c8'); P.forEach((g, i) => { const D = THIEVES[g.k], x = X + 38 + i * 36; ctx.save(); ctx.beginPath(); ctx.rect(x, Y + 1, 24, 22); ctx.clip(); if (D.fly) drawFrame(pteraFrame(D.wing, .5, .3), x + 11, Y + 14, 1); else drawFrame(frameOf(D.sp || 'thief', D.coat, 'idle', 0, D.boss ? .3 : .34, false), x + 11, Y + 21, 1); ctx.restore(); text('x' + g.n, x + 33, Y + 13, D.boss ? '#ff9a8a' : '#ffffff', 1, 1, '#1a2a1c'); }); }
+}
+function finishMap() { const win = G.phase === 'won', left = eggsLeft(), st = win ? (left >= 8 ? 3 : left >= 5 ? 2 : 1) : 0, n = G.n; result = { win, left, st, n, endless: G.endless, wave: G.wave, kills: G.kills, saves: G.saves, t: 0, newbie: null, first: win && !Save.stars[n] }; if (win) { Save.stars[n] = Math.max(Save.stars[n] || 0, st); if (n + 2 > Save.open && n + 1 < MAPS.length) { Save.open = n + 2; const k = mine(n + 1).slice(-1)[0]; if (!mine(n).includes(k)) result.newbie = k; } } if (G.endless) Save.best[n] = Math.max(Save.best[n] || 0, G.wave); Save.saved += G.saves; save(); go('result'); }
+
+/* ---------- after a map ---------- */
+function drawResult(dt) {
+  const r = result, c = cx0(), t = top0(); r.t += dt; backdrop(r.win ? '#2f5a7a' : '#5a2f36', r.win ? '#386888' : '#663840'); const last = r.n === MAPS.length - 1; text(r.win ? (last ? 'The Great Nest is safe!' : 'The nest is safe!') : r.endless ? `You reached wave ${r.wave}!` : 'The eggs are gone...', c, t + 10, '#ffe27a', 2, .5, '#1a1226'); text(MAPS[r.n].name, c, t + 30, '#ffffff', 1, .5);
+  if (r.win) { for (let i = 0; i < 3; i++) { const on = i < r.st, show = r.t > .3 + i * .35, k = on && show ? 4 : 3; if (on && show && !r['s' + i]) { r['s' + i] = 1; Snd.play('star'); } ctx.drawImage(on && show ? SPR.star : SPR.star0, c - 62 + i * 62 - Math.round(4.5 * k), t + 66 - 5 * k, 9 * k, 10 * k); } drawFrame(frameOf('maia', 0, 'win', looped(6000), 1, true), c - 120, t + 158, 1); } else { drawFrame(frameOf('maia', 0, r.endless ? 'win' : 'stun', looped(4200), 1, true), c - 120, t + 158, 1); for (let i = 0; i < 4; i++) drawFrame(frameOf('thief', [0, 1, 4, 5][i], 'win', looped(6000) + i * 9, .6, true), c - 40 + i * 34, t + 92, -1); if (r.endless) text('Best: wave ' + Save.best[r.n], c, t + 48, '#ffd0c0', 1, .5); }
+  const y = t + 100; box(c - 50, y, 200, 62, '#fff3d6', '#1a1226'); text('Eggs kept safe', c - 42, y + 8, '#7a5a4a'); text(r.left + ' of ' + EGG_COUNT, c + 142, y + 8, '#a3402f', 1, 1); text('Eggs Mama rescued', c - 42, y + 22, '#7a5a4a'); text(r.saves, c + 142, y + 22, '#a3402f', 1, 1); text('Thieves chased off', c - 42, y + 36, '#7a5a4a'); text(r.kills, c + 142, y + 36, '#a3402f', 1, 1); text(r.win && r.left < 8 ? 'Save 8 eggs for three stars' : r.win ? 'Three-star defense!' : 'Tip: build near corners!', c + 50, y + 50, '#3a7a4a', 1, .5);
+  if (r.newbie && r.t > 1) { const D = DEFENDERS[r.newbie]; box(c - 150, t + 167, 300, 24, '#b8487a', '#1a1226', '#e07aa8'); text(`New defender: ${D.name}!`, c - 118, t + 171, '#ffe27a'); text(D.job, c - 118, t + 181, '#ffffff'); icon(r.newbie, c - 134, t + 190, r.newbie === 'brach' ? .28 : .34); }
+  btn('maps', c - 170, t + 204, 80, 20, 'Maps', () => go('maps')); btn('again', c - 82, t + 204, 100, 20, r.win ? 'Play again' : 'Try again', () => beginMap(r.n, r.endless), { gold: !r.win }); if (r.win && !last) btn('main', c + 26, t + 204, 144, 20, 'Next: ' + MAPS[r.n + 1].name, () => beginMap(r.n + 1, false), { gold: 1 }); else btn('main', c + 26, t + 204, 144, 20, 'Endless mode', () => beginMap(r.n, true), { gold: r.win, off: !Save.stars[r.n] }); if (hit('Escape')) go('maps');
+}
+const HELP = [
+  ['Guard the eggs', () => [['Build', 'Spend amber on defenders. They fight by themselves.'], ['Grow', 'Pick a defender to level it up, then choose how it evolves.'], ['Amber', 'You get it from every thief and every wave you clear.'], ['Stolen eggs', "A thief has to carry the egg all the way out. You can still stop it!"], ['Teams', 'Some dinosaurs fight better side by side. Look for the pink notes.'], ['Mama Maia', 'She is a Maiasaura. Her name means "good mother lizard."']]],
+  ['Controls', () => touchMode ? [['Tap a card', 'Choose a defender, tap the ground, then press Build'], ['Tap the ground', 'Send Mama Maia there'], ['Tap a defender', 'Grow, evolve, or sell it'], ['ROAR', 'Stun every thief near Mama'], ['1x / 2x', 'Change the speed']] : [['Click a card or 1 to 7', 'Choose a defender, then click where it goes'], ['Arrows or WASD', 'Move Mama Maia (or click the ground)'], ['Space', 'ROAR! Stuns every thief near Mama'], ['Click a defender', 'Grow, evolve, or sell it'], ['Enter', 'Start the next wave'], ['F, P, M', 'Fast speed, pause, sound']]],
+  ['Know your thieves', () => ['s', 'b', 'r', 'h', 'l', 'g', 'f', 'o', 'X'].map(k => [k, Save.met[k] ? THIEVES[k].name + ': ' + THIEVES[k].tip : '???'])],
+];
+function drawHelp() {
+  backdrop('#2f5a3c', '#376646'); const c = cx0(), t = top0(), [title, f] = HELP[helpPage], R = f(); text(title, c, t + 8, '#ffe27a', 2, .5, '#1a2a1c'); box(c - 188, t + 30, 376, 162, '#fff3d6', '#2a1420'); R.forEach(([a, b], i) => { if (helpPage === 2) { const y = t + 36 + i * 17, D = THIEVES[a], known = Save.met[a]; ctx.save(); ctx.beginPath(); ctx.rect(c - 184, y - 2, 34, 17); ctx.clip(); const r = D.fly ? pteraFrame(D.wing, .5, .3) : frameOf(D.sp || 'thief', D.coat, 'idle', 0, D.boss ? .26 : .34, false); drawFrame(r, c - 168, y + (D.fly ? 7 : 14), 1, 1, known ? null : silhouette(r, '#3a3050')); ctx.restore(); text(b, c - 144, y + 4, known ? '#3a1f2c' : '#a08a7a'); } else { const y = t + 39 + i * 25; text(a, c - 180, y, '#a3402f'); para(b, c - (helpPage ? 42 : 100), y, helpPage ? 222 : 280, '#3a1f2c', 0, null, 10); } });
+  btn('back', c - 188, t + 204, 90, 19, 'Back', () => go(helpBack)); btn('main', c + 78, t + 204, 110, 19, helpPage < 2 ? 'Next' : 'Got it!', () => { if (helpPage < 2) helpPage++; else go(helpBack); }, { gold: 1 }); text(`${helpPage + 1} of 3`, c, t + 210, '#cfe8c8', 1, .5); if (hit('Escape')) go(helpBack);
+}
+function drawPause() { drawMap(UI); drawTop(); ctx.fillStyle = 'rgba(16,30,20,.76)'; ctx.fillRect(0, 0, VW, VH); const c = cx0(), t = Math.round(VH / 2) - 82; uiNow = []; mouse.click = mouse.click && true; text('Paused', c, t, '#ffe27a', 3, .5, '#1a2a1c'); btn('main', c - 64, t + 36, 128, 20, 'Keep defending', () => go('play'), { gold: 1 }); btn('re', c - 64, t + 61, 128, 20, 'Start over', () => beginMap(G.n, G.endless)); btn('help', c - 64, t + 86, 128, 20, 'How to play', () => { helpPage = 0; helpBack = 'pause'; go('help'); }); btn('snd', c - 64, t + 111, 128, 20, Save.muted ? 'Sound: off' : 'Sound: on', toggleMute); btn('quit', c - 64, t + 136, 128, 20, 'Back to maps', () => go('maps')); if (hit('Escape', 'KeyP')) go('play'); }
+function toggleMute() { Save.muted = !Save.muted; Snd.setMute(Save.muted); save(); }
+function autoPause() { if (screenName === 'play' && G && G.phase === 'wave') go('pause'); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); });
+function speaker(x, y) { ctx.fillStyle = '#fff'; ctx.fillRect(x, y + 2, 2, 3); ctx.fillRect(x + 2, y + 1, 1, 5); ctx.fillRect(x + 3, y, 1, 7); if (Save.muted) { ctx.fillStyle = '#ffb0a0'; for (const [a, b] of [[5, 2], [7, 2], [6, 3], [5, 4], [7, 4]]) ctx.fillRect(x + a, y + b, 1, 1); } else { ctx.fillRect(x + 5, y + 2, 1, 3); ctx.fillRect(x + 7, y + 1, 1, 5); } }
+
+/* ---------- the loop ---------- */
+let last = 0;
+function frame(now) { const dt = Math.min(.04, (now - last) / 1000 || .016); last = now; tick(dt); requestAnimationFrame(frame); }
+function tick(dt) {
+  clock += dt; uiNow = []; todo = null; if (screenName !== 'play') navKeys(); const viaKey = todo, was = screenName; todo = null; ({ title: drawTitle, maps: drawMaps, play: drawPlay, result: drawResult, help: drawHelp, pause: drawPause })[screenName](dt);
+  if (['maps', 'help', 'result'].includes(was) && screenName === was) { btn('mute', VW - 19, 3, 15, 14, '', toggleMute, { skip: 1 }); speaker(VW - 16, 6); } if (hit('KeyM') && was !== 'play') toggleMute(); if (fade > 0) { ctx.globalAlpha = Math.min(1, fade); ctx.fillStyle = '#12201a'; ctx.fillRect(0, 0, VW, VH); ctx.globalAlpha = 1; fade -= dt * 5; }
+  canvas.style.cursor = !mouse.touch && uiNow.some(b => !b.off && mouse.x >= b.x && mouse.x < b.x + b.w && mouse.y >= b.y && mouse.y < b.y + b.h) ? 'pointer' : 'default'; if (screenName === was) uiPrev = uiNow; const act2 = todo || (screenName === was ? viaKey : null); endInput(); if (act2) { Snd.play('click'); act2(); }
+  Snd.music(screenName === 'pause' ? 'off' : screenName === 'play' && G ? (G.thieves.some(h => h.D.boss) ? 'boss' : G.phase === 'wave' ? 'wave' : 'calm') : 'calm');
+}
+buildTrees(); buildEggs(); buildSmall();
+requestAnimationFrame(frame);
+
+</script>
+</body>
+</html>
