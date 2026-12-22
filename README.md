@@ -12,6 +12,8 @@
 
 **And:** [Nest Defenders](https://teachertested.github.io/TheBros/nest-defenders.html) (`nest-defenders.html`), a pixel-art tower defense game. Guard ten eggs from the Egg Heist raptor gang with 7 kinds of defenders, each of which can evolve in two ways. Move Mama Maia the Maiasaura to bite thieves, roar, and rescue stolen eggs. There are 6 maps, some with floods, lava, and geysers, plus an endless mode, an easier setting, and auto-save. Click a card (or press 1 to 7), then click the ground to build. Arrows or WASD move Mama, Space roars, Enter starts the next wave. It also has touch controls.
 
+**And:** [Dino Park Panic](https://teachertested.github.io/TheBros/dino-park-panic.html) (`dino-park-panic.html`), a pixel-art dinosaur park game. By day, build pens, hatch 9 kinds of dinosaurs, and keep them fed and happy, because upset dinosaurs break out. Each night brings a new crisis, like a storm that cuts the power, thick fog, a stampede, or the Queen. Round up escaped dinosaurs in your jeep with food or tranquilizer darts, and mix 72 possible hybrids in the lab. There are 10 days, then an endless mode, plus an easier setting and auto-save. Arrows or WASD drive, Space gives food, F shoots a dart. It also has mouse and touch controls.
+
 ## How to play
 
 1. Pick an egg and tap **A** to hatch it.
