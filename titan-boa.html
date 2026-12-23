@@ -1211,7 +1211,7 @@ function spawnGuardian(p, tier) {
   g.width = widthFor(p.level) * 1.9; g.length = 820 + tier * 50; resetTrail(g);
   Object.assign(g, {
     tier, hp: 100, maxHp: 100, bite: 100 / (tier <= 3 ? 3 : tier <= 6 ? 4 : 5), state: 'intro', st: 2.2, ct: 0,
-    shootT: 3, aimA: 0, combo: 0, lock: 0, phase: 1,
+    shootT: 3, aimA: 0, lock: 0, phase: 1,
     name: SNAKES[tier].name.toUpperCase() + ' GUARDIAN', chase: 168 + tier * 4, lungeSpd: 650,
     windup: tier >= 6 ? 0.7 : 0.85, dizzyT: 3,
   });
@@ -1252,7 +1252,7 @@ function spawnTitan() {
   coilTrail(t);
   Object.assign(t, {
     tier: 10, hp: 100, maxHp: 100, bite: coop ? 100 / 10 : 12.5, state: 'intro', st: 3.4, ct: 0, shootT: 4, rainT: 6,
-    aimA: 0, combo: 0, lock: 0, phase: 1, name: 'THE TITAN BOA', chase: coop ? 150 : 160, lungeSpd: 680, windup: 1, dizzyT: 3,
+    aimA: 0, lock: 0, phase: 1, name: 'THE TITAN BOA', chase: coop ? 150 : 160, lungeSpd: 680, windup: 1, dizzyT: 3,
   });
   w.bosses.push(t); Sound.roar(); shake(20);
   banner('THE TITAN BOA', 'Dodge its lunges. Bite its head while it\'s dizzy!', '#ff6a5a');
@@ -1267,16 +1267,12 @@ function bossTarget(b) {
   return best;
 }
 const angTo = (a, b, lead = 0) => Math.atan2(b.y + Math.sin(b.angle) * lead - a.y, b.x + Math.cos(b.angle) * lead - a.x);
-function startWindup(b, tgt, quick) {
+function startWindup(b, tgt) {
   b.state = 'windup';
   const wu = b.kind === 'titan' ? [1.0, 0.85, 0.7][b.phase - 1] : b.windup;
-  b.st = quick ? wu * 0.65 : wu;
+  b.st = wu;
   b.lock = b.st * 0.35;
   b.aimA = tgt ? angTo(b, tgt, 60) : b.angle;
-  if (!quick) {
-    if (b.kind === 'titan') b.combo = b.phase === 3 ? (Math.random() < 0.6 ? 1 : 0) : b.phase === 2 ? (Math.random() < 0.3 ? 1 : 0) : 0;
-    else b.combo = b.tier >= 6 && Math.random() < 0.4 ? 1 : 0;
-  }
 }
 function venomFan(b, tgt) {
   const w = G.world;
@@ -1357,7 +1353,7 @@ function updateBoss(b, dt) {
           b.rainT -= dt;
           if (b.rainT <= 0) { venomRain(tgt); b.rainT = b.phase === 3 ? 7 : 9; }
         }
-        if (dd < (b.kind === 'titan' ? 560 : 480) && b.ct > 1) startWindup(b, tgt, false);
+        if (dd < (b.kind === 'titan' ? 560 : 480) && b.ct > 1) startWindup(b, tgt);
         if (b.kind === 'guardian' && dd > 1500) {
           const [x, y] = placeNear(w, tgt, 800);
           sparkle(w, b.x, b.y, '#c9a0ff', 20, 200);
@@ -1379,10 +1375,7 @@ function updateBoss(b, dt) {
     case 'lunge':
       b.st -= dt; speed = b.lungeSpd; turn = 0;
       if (b.wallHit) { b.wallHit = false; b.state = 'dizzy'; b.st = b.dizzyT + 1; shake(10); Sound.hit(); }
-      else if (b.st <= 0) {
-        if (b.combo > 0) { b.combo--; startWindup(b, tgt, true); }
-        else { b.state = 'dizzy'; b.st = b.dizzyT; }
-      }
+      else if (b.st <= 0) { b.state = 'dizzy'; b.st = b.dizzyT; } // one lunge at a time: it always ends dizzy
       break;
     case 'dizzy':
       b.st -= dt;
