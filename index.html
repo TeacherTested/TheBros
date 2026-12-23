@@ -21,6 +21,10 @@
       -4px -4px #1a1430, 4px -4px #1a1430, -4px 4px #1a1430, 4px 4px #1a1430;
   }
   h1 { margin: 0 0 1rem; font: bold 2.25rem/1.1 ui-monospace, "Courier New", monospace; letter-spacing: 0.06em; color: #ffd84a; text-shadow: 3px 3px 0 #8a3414; }
+  #players { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin: 0 0 1rem; font: 0.9rem/1.6 ui-monospace, "Courier New", monospace; }
+  #players[hidden] { display: none; }
+  #players b { font-size: 1.2rem; color: #ffd84a; }
+  #players span:first-child::before { content: ""; display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.5rem; background: #8fe36b; }
   ul { margin: 0; padding-left: 1.25rem; }
   li { margin-bottom: 1rem; }
   li:last-of-type { margin-bottom: 0; }
@@ -32,6 +36,8 @@
 <div id="scene" aria-hidden="true"><canvas id="sky"></canvas></div>
 <main>
 <h1>TheBros</h1>
+<!-- players.js fills in these two numbers -->
+<p id="players"><span><b id="playing-now">-</b> playing now</span> <span><b id="ever-played">-</b> ever played</span></p>
 <ul>
   <li><a href="hatchling.html">HATCHLING: Rise to Apex</a><br>SNES-style dino game: hatch, eat, grow, and take down the T-Rex.</li>
   <li><a href="dino-clicker.html">Dino Clicker</a><br>Click a giant T-Rex for points, then hire dino helpers that click it for you.</li>
@@ -40,7 +46,7 @@
   <li><a href="dino-showdown.html">Dino Showdown</a><br>Fighting game for 1 or 2 players: battle as 8 dinosaurs with rage moves, in arenas that fight back.</li>
   <li><a href="nest-defenders.html">Nest Defenders</a><br>Tower defense: build and evolve dinosaur defenders, and rescue stolen eggs from the raptor gang.</li>
   <li><a href="dino-park-panic.html">Dino Park Panic</a><br>Park game: keep dinosaurs happy by day, round up escapes in your jeep by night, and breed risky hybrids.</li>
-  <!-- To add an app: put its .html file in this repo and copy the line above. -->
+  <!-- To add an app: put its .html file in this repo and copy the line above. To count its players, also put <script src="players.js" defer></script> at the very end of the app's page, like the last line of this file. -->
 </ul>
 </main>
 <script>
@@ -580,5 +586,6 @@ window.addEventListener('resize', resize);
 requestAnimationFrame(frame);
 })();
 </script>
+<script src="players.js" defer></script>
 </body>
 </html>

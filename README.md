@@ -14,6 +14,8 @@
 
 **And:** [Dino Park Panic](https://teachertested.github.io/TheBros/dino-park-panic.html) (`dino-park-panic.html`), a pixel-art dinosaur park game. By day, build pens, hatch 9 kinds of dinosaurs, and keep them fed and happy, because upset dinosaurs break out. Each night brings a new crisis, like a storm that cuts the power, thick fog, a stampede, or the Queen. Round up escaped dinosaurs in your jeep with food or tranquilizer darts, and mix 72 possible hybrids in the lab. There are 10 days, then an endless mode, plus an easier setting and auto-save. Arrows or WASD drive, Space gives food, F shoots a dart. It also has mouse and touch controls.
 
+**Player counts:** the home page shows how many people are playing now and how many have ever played. Each game reports to the counter with one line just before `</body>`: `<script src="players.js" defer></script>`. Keep that line when you update a game, and add it to new ones. Each browser counts as one player. It gets a random ID, and nothing else about the player is saved. The counter runs on the free Neon project `thebros`, and its code is in `player-counter/`.
+
 ## How to play
 
 1. Pick an egg and tap **A** to hatch it.
